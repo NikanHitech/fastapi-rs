@@ -1,0 +1,120 @@
+# fastapi-rs
+
+[![CI](https://github.com/NikanHitech/fastapi-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/NikanHitech/fastapi-rs/actions/workflows/ci.yml)
+
+**Write FastAPI-style Python. Run on a Rust core.**
+
+`fastapi-rs` keeps the FastAPI developer experience — decorators, type hints, Pydantic v2 models, `Depends`, `APIRouter`, OpenAPI/Swagger — while moving the HTTP layer, routing, parameter extraction, query parsing and static docs serving into a native Rust engine built on **PyO3 + tokio + hyper + axum**.
+
+```python
+from fastapi_rs import FastAPI, BaseModel
+
+app = FastAPI()
+
+class Item(BaseModel):
+    name: str
+    price: float
+
+@app.get("/ping")
+async def ping():
+    return {"message": "pong"}
+
+@app.post("/items/{item_id}")
+async def create_item(item_id: int, item: Item, q: str | None = None):
+    return {"item_id": item_id, "item": item, "q": q}
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=8000)
+```
+
+## Why
+
+FastAPI is a joy to write, but on hot paths a lot of per-request work happens in Python. `fastapi-rs` moves everything that doesn't need the Python runtime into Rust, and keeps only the handler execution (and dependency injection) on Python's asyncio event loop:
+
+| Layer | Runs in |
+| --- | --- |
+| TCP accept, HTTP/1.1 & HTTP/2, keep-alive | Rust (tokio + hyper + axum) |
+| Routing, path parameters, 404 / 405 responses | Rust |
+| Query / form parsing and percent-decoding | Rust |
+| Request validation | Pydantic v2 / pydantic-core (Rust) |
+| JSON parsing & serialization | pydantic-core (Rust) |
+| `/openapi.json`, `/docs`, `/redoc` | Generated at startup, served statically from Rust |
+| Endpoint handlers, `Depends` | Python asyncio (sync handlers run in a thread pool) |
+
+Each request crosses into Python **once** through a small PyO3 bridge (tokio task → asyncio coroutine → oneshot channel back to Rust).
+
+## Benchmark (phase 1 baseline)
+
+Apple M4 Pro, macOS, release build, `ab -k -n 30000 -c 100`:
+
+| Endpoint | fastapi-rs | FastAPI + uvicorn |
+| --- | --- | --- |
+| `GET /ping` | ~40,000 req/s | ~9,200 req/s |
+| `GET /items/5?q=x` | ~39,900 req/s | ~7,900 req/s |
+
+`ab` is a single-threaded client, so absolute numbers are client-bound; the ratio is the interesting part. See [`bench/README.md`](bench/README.md).
+
+## Features (phase 1 — MVP)
+
+- `FastAPI`, `APIRouter` (`prefix`, `tags`, `dependencies`), `include_router`
+- `@app.get/post/put/delete/patch/head/options/trace`, `add_api_route`, `api_route`
+- Path / query / header / body parameters — both `Annotated[T, Query(...)]` and default-marker styles
+- Pydantic v2 models, constraints (`gt`, `min_length`, `pattern`, …), `Body(embed=True)`, multiple body params
+- `Depends` (sync, async, sync/async generators with teardown, per-request caching, `use_cache=False`)
+- FastAPI-style 422 validation errors and `HTTPException`
+- `Response`, `JSONResponse`, `PlainTextResponse`, `HTMLResponse`, `RedirectResponse`, `status`
+- `Request` with headers, query params (`getlist`), cookies, client, URL, body/json, state
+- `@app.middleware("http")`
+- `lifespan` startup/shutdown
+- Automatic OpenAPI 3.1 schema + Swagger UI + ReDoc
+- Sync endpoints/dependencies executed in a thread pool; async ones on the event loop
+- Graceful shutdown on `SIGINT` / `SIGTERM`, `app.stop()`, `port=0` support
+
+### Roadmap
+
+- [ ] WebSockets
+- [ ] Streaming responses / SSE
+- [ ] File uploads (`Form`, `File`), `UploadFile`
+- [ ] Custom `exception_handler`, `BackgroundTasks`
+- [ ] Static files, TLS (rustls)
+- [ ] Multi-worker mode (`SO_REUSEPORT`)
+- [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
+
+## Install & build from source
+
+Requirements: Python ≥ 3.11, Rust toolchain, [maturin](https://maturin.rs).
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install maturin "pydantic>=2.7" pytest httpx
+maturin develop --release      # builds the Rust extension into the venv
+pytest tests -q
+python examples/basic.py       # demo app on http://127.0.0.1:8015/docs
+```
+
+> If `static.crates.io` is unreachable on your network, add a crates.io mirror in
+> `.cargo/config.toml` (this file is intentionally git-ignored).
+
+## Project layout
+
+```
+fastapi-rs/
+├── src/lib.rs                  # Rust core: server, router, async bridge, native request
+├── python/fastapi_rs/          # Python surface (FastAPI-compatible)
+│   ├── applications.py         # FastAPI class, run loop, middleware, dispatch
+│   ├── routing.py              # APIRouter, RouteDef
+│   ├── compiled.py             # startup compilation of endpoints/dependencies
+│   ├── params.py               # Query/Path/Body/Header/Depends
+│   ├── requests.py             # lightweight Request wrapper
+│   ├── responses.py            # Response classes (pydantic-core JSON)
+│   ├── openapi.py              # OpenAPI 3.1 + Swagger UI + ReDoc
+│   └── ...
+├── tests/                      # pytest suite (HTTP integration tests)
+├── examples/basic.py
+├── bench/                      # benchmark apps + notes
+└── .github/workflows/ci.yml
+```
+
+## License
+
+MIT © [NikanHitech](https://github.com/NikanHitech)

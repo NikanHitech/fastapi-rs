@@ -1,0 +1,231 @@
+"""Application used by the test-suite (kept at module level so type hints resolve)."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi_rs import (
+    APIRouter,
+    BaseModel,
+    Body,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    JSONResponse,
+    Path,
+    PlainTextResponse,
+    Query,
+    RedirectResponse,
+    Request,
+    Response,
+)
+
+lifespan_events: list[str] = []
+cleanup_log: list[str] = []
+sync_cleanup: list[str] = []
+dep_counter = {"n": 0}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    lifespan_events.append("startup")
+    yield
+    lifespan_events.append("shutdown")
+
+
+app = FastAPI(title="Test App", version="1.2.3", description="fastapi-rs test suite", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def add_middleware_header(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["x-middleware"] = "on"
+    return response
+
+
+class Item(BaseModel):
+    name: str
+    price: float
+
+
+class ItemOut(BaseModel):
+    name: str
+    price: float
+
+
+@app.get("/ping")
+async def ping():
+    return {"message": "pong"}
+
+
+@app.get("/sync")
+def sync_endpoint():
+    return {"sync": True}
+
+
+@app.get("/items/{item_id}")
+async def get_item(item_id: int, q: str | None = None):
+    return {"item_id": item_id, "q": q}
+
+
+@app.get("/typed/{item_id:int}")
+async def typed_item(
+    item_id: Annotated[int, Path(gt=0)],
+    q: Annotated[str | None, Query(min_length=2, max_length=5)] = None,
+):
+    return {"item_id": item_id, "q": q}
+
+
+@app.post("/items", status_code=201, response_model=ItemOut)
+async def create_item(item: Item):
+    return item
+
+
+@app.post("/items-embed")
+async def create_embed(item: Annotated[Item, Body(embed=True)]):
+    return {"received": item}
+
+
+@app.post("/multi-body")
+async def multi_body(item: Item, extra: str = Body(...)):
+    return {"item": item, "extra": extra}
+
+
+@app.get("/query-list")
+async def query_list(tag: Annotated[list[str], Query()] = []):
+    return {"tags": tag}
+
+
+async def get_token(x_token: Annotated[str, Header()]) -> str:
+    return x_token
+
+
+async def get_user(token: str = Depends(get_token)) -> dict[str, str]:
+    return {"user": "admin", "token": token}
+
+
+@app.get("/me")
+async def me(user: dict[str, str] = Depends(get_user)):
+    return user
+
+
+async def count_dep() -> int:
+    dep_counter["n"] += 1
+    return dep_counter["n"]
+
+
+@app.get("/cached")
+async def cached(a: int = Depends(count_dep), b: int = Depends(count_dep)):
+    return {"a": a, "b": b}
+
+
+@app.get("/uncached")
+async def uncached(
+    a: int = Depends(count_dep, use_cache=False),
+    b: int = Depends(count_dep, use_cache=False),
+):
+    return {"a": a, "b": b}
+
+
+async def db_session():
+    cleanup_log.append("open")
+    yield "session"
+    cleanup_log.append("close")
+
+
+@app.get("/session")
+async def session_route(s: str = Depends(db_session)):
+    cleanup_log.append("handler")
+    return {"session": s}
+
+
+def sync_session():
+    sync_cleanup.append("open")
+    yield "sync-session"
+    sync_cleanup.append("close")
+
+
+@app.get("/sync-session")
+async def sync_session_route(s: str = Depends(sync_session)):
+    sync_cleanup.append("handler")
+    return {"session": s}
+
+
+@app.get("/error/{code}")
+async def error_route(code: int):
+    raise HTTPException(status_code=code, detail="custom detail", headers={"x-error": "1"})
+
+
+@app.get("/error-dict")
+async def error_dict():
+    raise HTTPException(status_code=400, detail={"reason": "bad", "code": 7})
+
+
+@app.post("/inspect/{name}")
+async def inspect(name: str, request: Request, q: str | None = None):
+    body = await request.json()
+    return {
+        "method": request.method,
+        "path": request.path,
+        "name": name,
+        "q": q,
+        "q_list": request.query_params.getlist("q"),
+        "client_header": request.headers.get("x-client"),
+        "cookie": request.cookies.get("session"),
+        "body": body,
+        "url": str(request.url),
+        "client_host": request.client.host,
+        "state": getattr(request.state, "custom", None),
+    }
+
+
+@app.get("/json-response")
+async def json_response():
+    return JSONResponse({"ok": True}, status_code=202, headers={"x-custom": "yes"})
+
+
+@app.get("/text-response")
+async def text_response():
+    return PlainTextResponse("hello", status_code=200)
+
+
+@app.get("/custom-response")
+async def custom_response():
+    return Response(
+        content=b"raw-bytes",
+        status_code=203,
+        media_type="application/octet-stream",
+        headers={"x-r": "1"},
+    )
+
+
+@app.get("/redirect")
+async def redirect():
+    return RedirectResponse("/ping")
+
+
+router = APIRouter(prefix="/api", tags=["api"])
+
+
+@router.get("/hello")
+async def api_hello():
+    return {"hello": "api"}
+
+
+@router.get("/items/{item_id}")
+async def api_item(item_id: int):
+    return {"api_item": item_id}
+
+
+app.include_router(router)
+
+
+@app.get("/route-dep", dependencies=[Depends(count_dep)])
+async def route_dep():
+    return {"ok": True}
+
+
+@app.get("/state")
+async def state_route():
+    return {"value": getattr(app.state, "value", None)}

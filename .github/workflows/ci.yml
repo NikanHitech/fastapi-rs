@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip maturin "pydantic>=2.7" pytest httpx
+
+      - name: Build Rust extension
+        run: maturin develop --release
+
+      - name: Run tests
+        run: pytest tests -q
+        env:
+          PYTHONPATH: .

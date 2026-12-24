@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.so
+*.pyd
+target/
+dist/
+.pytest_cache/
+*.egg-info/
+
+# local-only cargo mirror config (regional network workaround)
+.cargo/
