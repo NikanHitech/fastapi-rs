@@ -485,7 +485,65 @@ impl ServerHandle {
     }
 }
 
+fn bind_listener(host: &str, port: u16, reuse_port: bool) -> std::io::Result<std::net::TcpListener> {
+    if !reuse_port {
+        let listener = std::net::TcpListener::bind((host, port))?;
+        listener.set_nonblocking(true)?;
+        return Ok(listener);
+    }
+
+    use std::net::ToSocketAddrs;
+    use socket2::{Domain, Protocol, Socket, Type};
+
+    let addr = (host, port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "could not resolve host"))?;
+    let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_reuse_address(true)?;
+    #[cfg(unix)]
+    socket.set_reuse_port(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(1024)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket.into())
+}
+
+#[pyclass(module = "fastapi_rs._core", frozen)]
+struct BoundListener {
+    listener: std::net::TcpListener,
+    port: u16,
+}
+
+#[pymethods]
+impl BoundListener {
+    #[getter]
+    fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+/// Create a listening socket in the parent process. Workers forked afterwards
+/// inherit the fd and clone it to accept from the same kernel queue.
 #[pyfunction]
+fn bind_socket(host: String, port: u16) -> PyResult<BoundListener> {
+    let listener = std::net::TcpListener::bind((host.as_str(), port))
+        .map_err(|e| PyRuntimeError::new_err(format!("failed to bind {host}:{port}: {e}")))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    let local_port = listener
+        .local_addr()
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
+        .port();
+    Ok(BoundListener {
+        listener,
+        port: local_port,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (dispatcher, loop_py, routes, static_routes, host, port, reuse_port=false, listener=None))]
 fn start_server(
     py: Python<'_>,
     dispatcher: Py<PyAny>,
@@ -494,20 +552,30 @@ fn start_server(
     static_routes: Vec<StaticRoute>,
     host: String,
     port: u16,
+    reuse_port: bool,
+    listener: Option<Py<BoundListener>>,
 ) -> PyResult<ServerHandle> {
     let asyncio = py.import("asyncio")?;
     let run_coroutine_threadsafe: Py<PyAny> = asyncio.getattr("run_coroutine_threadsafe")?.unbind();
 
-    let std_listener = std::net::TcpListener::bind((host.as_str(), port)).map_err(|e| {
-        PyRuntimeError::new_err(format!("failed to bind {host}:{port}: {e}"))
-    })?;
-    std_listener
-        .set_nonblocking(true)
-        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-    let local_port = std_listener
-        .local_addr()
-        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
-        .port();
+    let (std_listener, local_port) = if let Some(bound) = listener {
+        let bl = bound.borrow(py);
+        let dup = bl
+            .listener
+            .try_clone()
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        dup.set_nonblocking(true)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        (dup, bl.port)
+    } else {
+        let listener = bind_listener(&host, port, reuse_port)
+            .map_err(|e| PyRuntimeError::new_err(format!("failed to bind {host}:{port}: {e}")))?;
+        let local_port = listener
+            .local_addr()
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
+            .port();
+        (listener, local_port)
+    };
 
     let router = std::panic::catch_unwind(AssertUnwindSafe(|| {
         build_router(
@@ -557,7 +625,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativeRequest>()?;
     m.add_class::<ServerHandle>()?;
     m.add_class::<DoneCallback>()?;
+    m.add_class::<BoundListener>()?;
     m.add_function(wrap_pyfunction!(start_server, m)?)?;
+    m.add_function(wrap_pyfunction!(bind_socket, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

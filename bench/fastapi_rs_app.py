@@ -1,3 +1,5 @@
+import os
+
 from fastapi_rs import BaseModel, FastAPI
 
 app = FastAPI()
@@ -24,4 +26,8 @@ async def create_item(item: Item):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=8011)
+    app.run(
+        host="127.0.0.1",
+        port=int(os.environ.get("PORT", "8011")),
+        workers=int(os.environ.get("WORKERS", "1")),
+    )

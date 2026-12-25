@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Multi-worker mode: `app.run(..., workers=N)` using a pre-fork shared listening
+  socket. The parent binds once (`_core.bind_socket`) and forked workers clone
+  the inherited fd, each with its own asyncio loop, Rust tokio runtime and
+  thread pool. Signals are forwarded for graceful shutdown; `port=0` is
+  resolved by the parent. Linux/macOS (`fork`).
+- Rust: `BoundListener` / `bind_socket` PyO3 API, optional shared `listener`
+  argument for `start_server`, socket2-backed `SO_REUSEPORT` bind option.
+- Tests: multi-worker request distribution, `port=0`, graceful shutdown.
+- Benchmarks: 1 → 2 → 4 workers scale ~40.2k → ~60.5k → ~78.3k req/s on
+  `GET /ping` (4 parallel `ab` clients, M4 Pro).
+
 ## [0.1.0] - 2026-12-25
 
 First public release — Phase 1 MVP.

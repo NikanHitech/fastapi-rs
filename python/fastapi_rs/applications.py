@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import multiprocessing
 import os
 import signal
+import threading
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -66,6 +69,7 @@ class FastAPI:
         self._handle: Any = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event: asyncio.Event | None = None
+        self._mp_stop_event: threading.Event | None = None
 
     # -- routing surface ----------------------------------------------------
     @property
@@ -212,7 +216,72 @@ class FastAPI:
             return response
         raise TypeError(f"middleware must return a Response, got {type(response).__name__}")
 
-    def run(self, host: str = "127.0.0.1", port: int = 8000, *, log_level: str | None = None) -> None:
+    async def _serve(
+        self,
+        routes: list[tuple[str, str, int]],
+        static: list[tuple[str, str, int, list[tuple[bytes, bytes]], bytes]],
+        host: str,
+        port: int,
+        *,
+        listener: Any = None,
+        message_prefix: str | None = None,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        lifespan = self.lifespan
+        cm = lifespan(self) if lifespan is not None else None
+        if cm is not None:
+            await cm.__aenter__()
+        handle = None
+        try:
+            handle = _core.start_server(
+                self._dispatch, loop, routes, static, host, port, False, listener
+            )
+            self._handle = handle
+            self._loop = loop
+            stop = asyncio.Event()
+            self._stop_event = stop
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, stop.set)
+                except (NotImplementedError, RuntimeError, ValueError):
+                    pass
+            if message_prefix:
+                print(f"{message_prefix}{handle.port}", flush=True)
+            await stop.wait()
+        finally:
+            self._handle = None
+            if handle is not None:
+                handle.shutdown()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.remove_signal_handler(sig)
+                except Exception:
+                    pass
+            if cm is not None:
+                try:
+                    await cm.__aexit__(None, None, None)
+                except Exception:
+                    traceback.print_exc()
+            self._loop = None
+            self._stop_event = None
+
+    def run(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8000,
+        *,
+        log_level: str | None = None,
+        workers: int = 1,
+    ) -> None:
+        workers = int(workers or 1)
+        if workers < 1:
+            raise ValueError("workers must be >= 1")
+        if workers == 1:
+            self._run_single(host, port)
+        else:
+            self._run_multi(host, port, workers)
+
+    def _run_single(self, host: str, port: int) -> None:
         self._compile()
         executor = ThreadPoolExecutor(
             max_workers=min(32, (os.cpu_count() or 1) + 4),
@@ -221,61 +290,159 @@ class FastAPI:
         self._executor = executor
         routes = self._routes_for_rust
         static = self._build_static_routes()
-        lifespan = self.lifespan
-
-        async def _main() -> None:
-            loop = asyncio.get_running_loop()
-            cm = lifespan(self) if lifespan is not None else None
-            if cm is not None:
-                await cm.__aenter__()
-            handle = None
-            try:
-                handle = _core.start_server(self._dispatch, loop, routes, static, host, port)
-                self._handle = handle
-                self._loop = loop
-                stop = asyncio.Event()
-                self._stop_event = stop
-                for sig in (signal.SIGINT, signal.SIGTERM):
-                    try:
-                        loop.add_signal_handler(sig, stop.set)
-                    except (NotImplementedError, RuntimeError, ValueError):
-                        pass
-                print(f"INFO:     fastapi-rs (Rust core) running on http://{host}:{handle.port}", flush=True)
-                await stop.wait()
-            finally:
-                self._handle = None
-                if handle is not None:
-                    handle.shutdown()
-                for sig in (signal.SIGINT, signal.SIGTERM):
-                    try:
-                        loop.remove_signal_handler(sig)
-                    except Exception:
-                        pass
-                if cm is not None:
-                    try:
-                        await cm.__aexit__(None, None, None)
-                    except Exception:
-                        traceback.print_exc()
-
+        message_prefix = f"INFO:     fastapi-rs (Rust core) running on http://{host}:"
         try:
-            asyncio.run(_main())
+            asyncio.run(
+                self._serve(
+                    routes,
+                    static,
+                    host,
+                    port,
+                    message_prefix=message_prefix,
+                )
+            )
         finally:
             executor.shutdown(wait=False)
             self._executor = None
             self._loop = None
             self._stop_event = None
 
+    def _run_multi(self, host: str, port: int, workers: int) -> None:
+        if "fork" not in multiprocessing.get_all_start_methods():
+            raise RuntimeError(
+                "workers > 1 requires the 'fork' start method (Linux/macOS)"
+            )
+        self._compile()
+        routes = self._routes_for_rust
+        static = self._build_static_routes()
+        # Bind once in the parent; forked workers inherit/clone this fd and all
+        # accept from the same kernel queue (pre-fork model, works on macOS & Linux).
+        bound = _core.bind_socket(host, int(port))
+        port = bound.port
+
+        ctx = multiprocessing.get_context("fork")
+        stop_event = threading.Event()
+        self._mp_stop_event = stop_event
+        procs: list[Any] = []
+        previous_handlers: dict[int, Any] = {}
+
+        def _on_signal(signum: int, frame: Any) -> None:
+            stop_event.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                previous_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _on_signal)
+            except (ValueError, OSError):
+                pass
+
+        unexpected_code: int | None = None
+        try:
+            for i in range(workers):
+                p = ctx.Process(
+                    target=_worker_entry,
+                    args=(self, routes, static, host, port, i, bound),
+                    name=f"fastapi-rs-worker-{i}",
+                )
+                p.start()
+                procs.append(p)
+            print(
+                f"INFO:     fastapi-rs (Rust core) running with {workers} workers on http://{host}:{port}",
+                flush=True,
+            )
+
+            while not stop_event.is_set():
+                exited = [p for p in procs if p.exitcode is not None]
+                if exited:
+                    unexpected_code = exited[0].exitcode or 1
+                    print(
+                        f"ERROR:    worker {exited[0].name} exited unexpectedly with code {unexpected_code}",
+                        flush=True,
+                    )
+                    break
+                stop_event.wait(0.2)
+
+            for p in procs:
+                if p.is_alive() and p.pid is not None:
+                    try:
+                        os.kill(p.pid, signal.SIGTERM)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+            deadline = time.time() + 10.0
+            for p in procs:
+                p.join(timeout=max(0.0, deadline - time.time()))
+            for p in procs:
+                if p.is_alive():
+                    p.terminate()
+                    p.join(timeout=1.0)
+                if p.is_alive():
+                    p.kill()
+                    p.join(timeout=1.0)
+        finally:
+            self._mp_stop_event = None
+            for sig, handler in previous_handlers.items():
+                try:
+                    signal.signal(sig, handler)
+                except Exception:
+                    pass
+            for p in procs:
+                if p.is_alive():
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
+        if unexpected_code is not None:
+            raise RuntimeError(f"a worker exited unexpectedly with code {unexpected_code}")
+
     def stop(self) -> None:
         loop = self._loop
         ev = self._stop_event
-        if loop is None or ev is None:
-            return
-        try:
-            loop.call_soon_threadsafe(ev.set)
-        except RuntimeError:
-            pass
+        if loop is not None and ev is not None:
+            try:
+                loop.call_soon_threadsafe(ev.set)
+            except RuntimeError:
+                pass
+        mp_ev = self._mp_stop_event
+        if mp_ev is not None:
+            mp_ev.set()
 
     @property
     def port(self) -> int | None:
         handle = self._handle
         return handle.port if handle is not None else None
+
+
+def _worker_entry(
+    app: FastAPI,
+    routes: list[tuple[str, str, int]],
+    static: list[tuple[str, str, int, list[tuple[bytes, bytes]], bytes]],
+    host: str,
+    port: int,
+    worker_index: int,
+    bound: Any,
+) -> None:
+    """Runs inside each forked worker process: own asyncio loop + Rust runtime."""
+    app._handle = None
+    app._loop = None
+    app._stop_event = None
+    executor = ThreadPoolExecutor(
+        max_workers=min(32, (os.cpu_count() or 1) + 4),
+        thread_name_prefix=f"fastapi-rs-w{worker_index}",
+    )
+    app._executor = executor
+    try:
+        asyncio.run(
+            app._serve(
+                routes,
+                static,
+                host,
+                port,
+                listener=bound,
+                message_prefix=None,
+            )
+        )
+    except KeyboardInterrupt:
+        pass
+    finally:
+        executor.shutdown(wait=False)
+        app._executor = None

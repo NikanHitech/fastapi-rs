@@ -90,6 +90,7 @@ dependencies = [
  "bytes",
  "form_urlencoded",
  "pyo3",
+ "socket2",
  "tokio",
 ]
 

@@ -43,16 +43,20 @@ FastAPI is a joy to write, but on hot paths a lot of per-request work happens in
 
 Each request crosses into Python **once** through a small PyO3 bridge (tokio task → asyncio coroutine → oneshot channel back to Rust).
 
-## Benchmark (phase 1 baseline)
+## Benchmarks
 
-Apple M4 Pro, macOS, release build, `ab -k -n 30000 -c 100`:
+Apple M4 Pro, macOS, release build. Aggregate throughput of 4 parallel `ab -k -n 15000 -c 25` processes (100 concurrent keep-alive connections):
 
-| Endpoint | fastapi-rs | FastAPI + uvicorn |
-| --- | --- | --- |
-| `GET /ping` | ~40,000 req/s | ~9,200 req/s |
-| `GET /items/5?q=x` | ~39,900 req/s | ~7,900 req/s |
+| Server | `GET /ping` |
+| --- | --- |
+| fastapi-rs — 1 worker | ~40,200 req/s |
+| fastapi-rs — 2 workers | ~60,500 req/s |
+| fastapi-rs — 4 workers | ~78,300 req/s |
+| FastAPI + uvicorn (1 worker) | ~9,200 req/s |
 
-`ab` is a single-threaded client, so absolute numbers are client-bound; the ratio is the interesting part. See [`bench/README.md`](bench/README.md).
+Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 req/s on `GET /ping`; ~39,900 vs ~7,900 on `GET /items/5?q=x`.
+
+`ab` is single-threaded, so single-client absolute numbers are client-bound; see [`bench/README.md`](bench/README.md).
 
 ## Features (phase 1 — MVP)
 
@@ -69,16 +73,30 @@ Apple M4 Pro, macOS, release build, `ab -k -n 30000 -c 100`:
 - Automatic OpenAPI 3.1 schema + Swagger UI + ReDoc
 - Sync endpoints/dependencies executed in a thread pool; async ones on the event loop
 - Graceful shutdown on `SIGINT` / `SIGTERM`, `app.stop()`, `port=0` support
+- Multi-worker mode: `app.run(..., workers=N)` — pre-fork shared listening socket (Linux/macOS)
 
 ### Roadmap
 
+- [x] Multi-worker mode (pre-fork shared listener)
 - [ ] WebSockets
 - [ ] Streaming responses / SSE
 - [ ] File uploads (`Form`, `File`), `UploadFile`
 - [ ] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
-- [ ] Multi-worker mode (`SO_REUSEPORT`)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
+
+## Multi-worker mode
+
+```python
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8000, workers=4)
+```
+
+- The parent binds **one** listening socket (`_core.bind_socket`) and forks `N` workers; each worker clones the inherited fd and accepts from the same kernel queue (pre-fork model, like gunicorn/uvicorn).
+- Every worker has its own asyncio event loop, Rust tokio runtime and sync thread pool, so Python handlers and Rust I/O use multiple CPU cores.
+- `SIGINT` / `SIGTERM` are forwarded to workers and every worker shuts down gracefully (Rust server → lifespan).
+- `port=0` picks a free port in the parent and prints the real bound port.
+- Requires `fork` (Linux/macOS). `lifespan` runs per worker and in-memory state is **not** shared between workers — use Redis/DB like any multi-process setup.
 
 ## Install & build from source
 
