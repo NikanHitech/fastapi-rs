@@ -1,0 +1,58 @@
+# نقشهٔ راه
+
+## ویژگی‌ها (فاز ۱ — MVP)
+
+- [x] `FastAPI`، `APIRouter` (`prefix`، `tags`، `dependencies`)، `include_router`
+- [x] `@app.get/post/put/delete/patch/head/options/trace`، `add_api_route`، `api_route`
+- [x] پارامترهای مسیر / query / header / body — هم با سبک `Annotated[T, Query(...)]` و هم
+      با سبک مقدار پیش‌فرض
+- [x] مدل‌های Pydantic v2، محدودیت‌ها (`gt`، `min_length`، `pattern`، …)،
+      `Body(embed=True)`، چند پارامتر بدنه
+- [x] `Depends` (sync، async، مولدهای sync/async با پاک‌سازی، کش در هر درخواست،
+      `use_cache=False`)
+- [x] خطاهای اعتبارسنجی `422` به سبک FastAPI و `HTTPException`
+- [x] `Response`، `JSONResponse`، `PlainTextResponse`، `HTMLResponse`،
+      `RedirectResponse`، `status`
+- [x] `Request` با هدرها، پارامترهای query (`getlist`)، کوکی‌ها، client، URL،
+      body/json و state
+- [x] `@app.middleware("http")`
+- [x] `lifespan` برای startup/shutdown
+- [x] طرح‌وارهٔ خودکار OpenAPI 3.1 + Swagger UI + ReDoc
+- [x] هندلرها/وابستگی‌های sync در thread pool و asyncها روی event loop
+- [x] خاموشی ملایم با `SIGINT` / `SIGTERM`، `app.stop()`، پشتیبانی از `port=0`
+- [x] حالت چندکارگری: `app.run(..., workers=N)` — سوکت شنود مشترک pre-fork
+      (Linux/macOS)
+- [x] WebSocketها: `@app.websocket(path)`، `WebSocket` (`accept`، `receive_*`،
+      `send_*`، `close`، `iter_*`)، `WebSocketDisconnect`، پارامترهای
+      path/query/header + `Depends`
+
+## نقشهٔ راه
+
+- [x] حالت چندکارگری (listener مشترک pre-fork)
+- [x] WebSocketها
+- [ ] پاسخ‌های جریانی (streaming) / SSE
+- [ ] آپلود فایل (`Form`، `File`)، `UploadFile`
+- [ ] `exception_handler` سفارشی، `BackgroundTasks`
+- [ ] فایل‌های استاتیک، TLS (rustls)
+- [ ] بهینه‌سازی‌های بیشتر مسیر داغ و مجموعهٔ تست بار کامل (wrk/oha)
+
+## نسخه‌ها
+
+### v0.2.0 — انتشار روی PyPI
+
+- انتشار روی PyPI: `pip install fastapi-rs` با wheelهای آماده برای Linux، macOS و Windows
+- پشتیبانی از WebSocket با قاب‌بندی Rust/axum، پارامترها، وابستگی‌ها و اعتبارسنجی
+- حالت چندکارگری با listener مشترک pre-fork، ارسال سیگنال‌ها و `port=0`
+- بنچمارک‌ها: مقیاس ۱ → ۲ → ۴ کارگر از ~40.2k → ~60.5k → ~78.3k درخواست بر ثانیه
+  روی `GET /ping`
+
+### v0.1.0 — اولین انتشار عمومی (فاز ۱ MVP)
+
+- هستهٔ Rust (PyO3 + tokio + hyper + axum) با مسیریابی، پردازش query و خاموشی ملایم
+- API پایتونی سازگار با FastAPI، اعتبارسنجی Pydantic v2، `Depends`، `APIRouter`
+- OpenAPI 3.1 + Swagger UI + ReDoc با سرو از هستهٔ Rust
+- مجموعهٔ تست یکپارچهٔ pytest و CI با GitHub Actions
+
+برای جزئیات بیشتر
+[CHANGELOG](https://github.com/NikanHitech/fastapi-rs/blob/main/CHANGELOG.md) کامل را
+ببینید.

@@ -1,0 +1,36 @@
+/* fastapi-rs docs tweaks */
+
+/* Keep code LTR and left-aligned inside RTL (Persian) pages. */
+[dir="rtl"] .md-typeset pre,
+[dir="rtl"] .md-typeset .highlight,
+[dir="rtl"] .md-typeset .highlighttable {
+  direction: ltr;
+  text-align: left;
+}
+
+[dir="rtl"] .md-typeset code {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+/* Avoid breaking identifiers mid-word inside narrow table cells. */
+.md-typeset table code {
+  word-break: keep-all;
+}
+
+/* Code blocks inside RTL admonitions should still align to the left edge. */
+[dir="rtl"] .md-typeset .admonition pre,
+[dir="rtl"] .md-typeset details pre {
+  margin-right: 0;
+}
+
+/* Slightly tighter hero spacing on the home page. */
+.md-typeset .grid.cards > ul > li {
+  border-radius: 0.6rem;
+}
+
+@media screen and (min-width: 60em) {
+  .md-typeset h1 {
+    letter-spacing: -0.01em;
+  }
+}

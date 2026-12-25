@@ -1,8 +1,13 @@
 # fastapi-rs
 
 [![CI](https://github.com/NikanHitech/fastapi-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/NikanHitech/fastapi-rs/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/fastapi-rs.svg)](https://pypi.org/project/fastapi-rs/)
+[![Docs](https://github.com/NikanHitech/fastapi-rs/actions/workflows/docs.yml/badge.svg)](https://nikanhitech.github.io/fastapi-rs/)
 
 **Write FastAPI-style Python. Run on a Rust core.**
+
+📖 **Documentation:** [English](https://nikanhitech.github.io/fastapi-rs/) · [فارسی](https://nikanhitech.github.io/fastapi-rs/fa/)
+📦 **PyPI:** [`pip install fastapi-rs`](https://pypi.org/project/fastapi-rs/)
 
 `fastapi-rs` keeps the FastAPI developer experience — decorators, type hints, Pydantic v2 models, `Depends`, `APIRouter`, OpenAPI/Swagger — while moving the HTTP layer, routing, parameter extraction, query parsing and static docs serving into a native Rust engine built on **PyO3 + tokio + hyper + axum**.
 
@@ -123,20 +128,43 @@ if __name__ == "__main__":
 - `port=0` picks a free port in the parent and prints the real bound port.
 - Requires `fork` (Linux/macOS). `lifespan` runs per worker and in-memory state is **not** shared between workers — use Redis/DB like any multi-process setup.
 
-## Install & build from source
+## Install
+
+```bash
+pip install fastapi-rs
+```
+
+That's it — no Rust toolchain required. `fastapi-rs` ships prebuilt
+`cp311-abi3` wheels for CPython 3.11+ on Linux (x86_64, aarch64), macOS
+(x86_64, arm64) and Windows (x86_64). The only runtime dependency is
+`pydantic>=2.7`, installed automatically.
+
+```bash
+python -c "import fastapi_rs; print(fastapi_rs.__version__)"
+```
+
+On platforms without a wheel, pip falls back to the source distribution and
+compiles the Rust extension (requires [rustup](https://rustup.rs)).
+
+## Build from source
 
 Requirements: Python ≥ 3.11, Rust toolchain, [maturin](https://maturin.rs).
 
 ```bash
+git clone https://github.com/NikanHitech/fastapi-rs.git
+cd fastapi-rs
+
 python -m venv .venv && source .venv/bin/activate
 pip install maturin "pydantic>=2.7" pytest httpx websockets
-maturin develop --release      # builds the Rust extension into the venv
+maturin develop --release       # builds the Rust extension into the venv
 pytest tests -q
-python examples/basic.py       # demo app on http://127.0.0.1:8015/docs
+python examples/basic.py        # demo app on http://127.0.0.1:8015/docs
 ```
 
 > If `static.crates.io` is unreachable on your network, add a crates.io mirror in
 > `.cargo/config.toml` (this file is intentionally git-ignored).
+
+See [`RELEASING.md`](RELEASING.md) for how new versions are published to PyPI.
 
 ## Project layout
 
@@ -155,7 +183,11 @@ fastapi-rs/
 ├── tests/                      # pytest suite (HTTP integration tests)
 ├── examples/basic.py
 ├── bench/                      # benchmark apps + notes
-└── .github/workflows/ci.yml
+├── RELEASING.md                # how releases are published to PyPI
+└── .github/workflows/
+    ├── ci.yml
+    ├── docs.yml
+    └── publish.yml             # wheels + sdist → PyPI (Trusted Publishing)
 ```
 
 ## License

@@ -1,8 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
 
+First release on PyPI: `pip install fastapi-rs`.
 ### Added
+- PyPI packaging and release automation: `publish.yml` workflow runs the tests,
+  builds `cp311-abi3` wheels (Linux x86_64/aarch64 manylinux, macOS x86_64/arm64,
+  Windows x86_64) and an sdist, runs `twine check`, and publishes to PyPI via
+  Trusted Publishing on `v*` tags. Complete metadata (license, classifiers,
+  project URLs, keywords), `abi3-py311` PyO3 feature, `RELEASING.md`, and
+  pip-install instructions in README and docs (English + Persian).
 - WebSocket support: `@app.websocket(path)`, `APIRouter.websocket`,
   `add_api_websocket_route`, `WebSocket` (`accept`, `receive`, `receive_text`,
   `receive_bytes`, `receive_json`, `send_text`, `send_bytes`, `send_json`,
@@ -50,4 +57,5 @@ First public release — Phase 1 MVP.
 - Benchmarks: ~40,000 req/s (`GET /ping`) vs ~9,200 req/s FastAPI + uvicorn
   with `ab -k -n 30000 -c 100` on Apple M4 Pro.
 
+[0.2.0]: https://github.com/NikanHitech/fastapi-rs/releases/tag/v0.2.0
 [0.1.0]: https://github.com/NikanHitech/fastapi-rs/releases/tag/v0.1.0

@@ -1,0 +1,158 @@
+site_name: fastapi-rs
+site_url: https://nikanhitech.github.io/fastapi-rs/
+site_description: FastAPI-compatible Python API powered by a Rust core.
+site_author: NikanHitech
+repo_url: https://github.com/NikanHitech/fastapi-rs
+repo_name: NikanHitech/fastapi-rs
+edit_uri: edit/main/docs/
+copyright: MIT © NikanHitech
+
+docs_dir: docs
+
+theme:
+  name: material
+  language: en
+  direction: ltr
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: deep orange
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - navigation.footer
+    - toc.follow
+    - content.code.copy
+    - content.code.select
+    - content.action.edit
+    - content.action.view
+    - search.highlight
+    - search.suggest
+
+extra_css:
+  - assets/stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/NikanHitech/fastapi-rs
+      name: fastapi-rs on GitHub
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Quick start: getting-started/quickstart.md
+  - Guide:
+      - Routing: guide/routing.md
+      - Parameters & validation: guide/parameters.md
+      - Dependencies: guide/dependencies.md
+      - Request & response: guide/request-response.md
+      - Middleware & lifespan: guide/middleware-lifespan.md
+      - WebSockets: guide/websockets.md
+      - Multi-worker mode: guide/workers.md
+  - Performance:
+      - Benchmarks: performance/benchmarks.md
+  - Project:
+      - Roadmap: project/roadmap.md
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: folder
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: en
+          name: English
+          build: true
+          default: true
+          site_name: fastapi-rs
+          site_description: FastAPI-compatible Python API powered by a Rust core.
+        - locale: fa
+          name: فارسی
+          build: true
+          site_name: fastapi-rs
+          site_description: API سازگار با FastAPI در پایتون، با هستهٔ Rust
+          theme:
+            language: fa
+            direction: rtl
+            font:
+              text: Vazirmatn
+              code: JetBrains Mono
+            palette:
+              - media: "(prefers-color-scheme: light)"
+                scheme: default
+                primary: teal
+                accent: deep orange
+                toggle:
+                  icon: material/brightness-7
+                  name: تغییر به حالت تیره
+              - media: "(prefers-color-scheme: dark)"
+                scheme: slate
+                primary: teal
+                accent: amber
+                toggle:
+                  icon: material/brightness-4
+                  name: تغییر به حالت روشن
+          nav_translations:
+            Home: خانه
+            Getting started: شروع به کار
+            Installation: نصب
+            Quick start: شروع سریع
+            Guide: راهنما
+            Routing: مسیریابی
+            "Parameters & validation": پارامترها و اعتبارسنجی
+            Dependencies: وابستگی‌ها
+            "Request & response": درخواست و پاسخ
+            "Middleware & lifespan": میان‌افزار و چرخهٔ عمر
+            WebSockets: وب‌سوکت‌ها
+            "Multi-worker mode": حالت چندکارگری
+            Performance: کارایی
+            Benchmarks: بنچمارک‌ها
+            Project: پروژه
+            Roadmap: نقشهٔ راه
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
