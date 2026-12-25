@@ -6,16 +6,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path, Request as AxumRequest, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::Response as AxumResponse;
 use axum::routing::{MethodFilter, MethodRouter};
 use axum::Router;
+use futures_util::{SinkExt, StreamExt};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyModule};
 use tokio::runtime::Runtime;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 const MAX_BODY_BYTES: usize = 100 * 1024 * 1024;
 const INTERNAL_ERROR_BODY: &[u8] = b"{\"detail\":\"Internal Server Error\"}";
@@ -169,6 +171,7 @@ fn parse_response(val: &Bound<'_, PyAny>) -> Result<RawResponse, String> {
 
 struct AppState {
     dispatcher: Py<PyAny>,
+    ws_dispatcher: Py<PyAny>,
     loop_py: Py<PyAny>,
     run_coroutine_threadsafe: Py<PyAny>,
 }
@@ -221,6 +224,316 @@ async fn call_python(state: Arc<AppState>, native: NativeRequest) -> Result<RawR
     })
     .map_err(|e| format!("failed to schedule Python dispatcher: {e}"))?;
     rx.await.map_err(|_| "Python dispatcher dropped".to_string())
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket bridge: axum WebSocket <-> Python WebSocket wrapper
+// ---------------------------------------------------------------------------
+
+enum WsCommand {
+    Text(String),
+    Binary(Vec<u8>),
+    Close(u16, String),
+    Ping(Vec<u8>),
+}
+
+struct WsBridge {
+    out_tx: mpsc::UnboundedSender<WsCommand>,
+    callback: Mutex<Option<Py<PyAny>>>,
+    ready_tx: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+#[pyclass(module = "fastapi_rs._core")]
+struct NativeWebSocket {
+    bridge: Arc<WsBridge>,
+}
+
+#[pymethods]
+impl NativeWebSocket {
+    /// Called once by the Python WebSocket wrapper from the event loop thread.
+    fn set_callback(&self, cb: Py<PyAny>) {
+        if let Ok(mut slot) = self.bridge.callback.lock() {
+            *slot = Some(cb);
+        }
+        if let Some(tx) = self.bridge.ready_tx.lock().ok().and_then(|mut g| g.take()) {
+            let _ = tx.send(());
+        }
+    }
+
+    fn send_text(&self, text: String) -> PyResult<()> {
+        self.bridge
+            .out_tx
+            .send(WsCommand::Text(text))
+            .map_err(|_| PyRuntimeError::new_err("WebSocket is closed"))
+    }
+
+    fn send_bytes(&self, data: Vec<u8>) -> PyResult<()> {
+        self.bridge
+            .out_tx
+            .send(WsCommand::Binary(data))
+            .map_err(|_| PyRuntimeError::new_err("WebSocket is closed"))
+    }
+
+    fn close(&self, code: u16, reason: String) -> PyResult<()> {
+        let _ = self.bridge.out_tx.send(WsCommand::Close(code, reason));
+        Ok(())
+    }
+
+    fn ping(&self, data: Vec<u8>) -> PyResult<()> {
+        self.bridge
+            .out_tx
+            .send(WsCommand::Ping(data))
+            .map_err(|_| PyRuntimeError::new_err("WebSocket is closed"))
+    }
+}
+
+#[pyclass(module = "fastapi_rs._core")]
+struct WsDoneCallback {
+    tx: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+#[pymethods]
+impl WsDoneCallback {
+    fn __call__(&self, py: Python<'_>, fut: &Bound<'_, PyAny>) -> PyResult<()> {
+        if let Err(err) = fut.call_method0("result") {
+            let _ = err.print(py);
+        }
+        if let Some(tx) = self.tx.lock().ok().and_then(|mut g| g.take()) {
+            let _ = tx.send(());
+        }
+        Ok(())
+    }
+}
+
+fn ws_emit_text(cb: &Py<PyAny>, text: String) {
+    Python::attach(|py| {
+        if let Err(e) = cb.call1(py, (1i32, text)) {
+            eprintln!("[fastapi-rs] websocket callback error: {e}");
+        }
+    });
+}
+
+fn ws_emit_binary(cb: &Py<PyAny>, data: Vec<u8>) {
+    Python::attach(|py| {
+        let bytes = PyBytes::new(py, &data);
+        if let Err(e) = cb.call1(py, (2i32, bytes)) {
+            eprintln!("[fastapi-rs] websocket callback error: {e}");
+        }
+    });
+}
+
+fn ws_emit_close(cb: &Py<PyAny>, code: u16, reason: String) {
+    Python::attach(|py| {
+        if let Err(e) = cb.call1(py, (3i32, code as i32, reason)) {
+            eprintln!("[fastapi-rs] websocket callback error: {e}");
+        }
+    });
+}
+
+fn truncate_ws_reason(reason: &str) -> String {
+    let mut out = String::new();
+    for ch in reason.chars() {
+        if out.len() + ch.len_utf8() > 123 {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn parse_query_pairs(query: Option<&str>) -> Vec<(String, String)> {
+    match query {
+        Some(q) => form_urlencoded::parse(q.as_bytes())
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+fn collect_headers(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
+        .collect()
+}
+
+async fn run_ws_connection(state: Arc<AppState>, native: NativeRequest, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<WsCommand>();
+    let (ready_tx, ready_rx) = oneshot::channel::<()>();
+    let bridge = Arc::new(WsBridge {
+        out_tx,
+        callback: Mutex::new(None),
+        ready_tx: Mutex::new(Some(ready_tx)),
+    });
+    let (done_tx, mut done_rx) = oneshot::channel::<()>();
+
+    let scheduled = Python::attach(|py| -> PyResult<()> {
+        let py_req = Py::new(py, native)?;
+        let py_ws = Py::new(
+            py,
+            NativeWebSocket {
+                bridge: bridge.clone(),
+            },
+        )?;
+        let coro = state.ws_dispatcher.call1(py, (py_req, py_ws))?;
+        let cb = Py::new(
+            py,
+            WsDoneCallback {
+                tx: Mutex::new(Some(done_tx)),
+            },
+        )?;
+        let cfut = state
+            .run_coroutine_threadsafe
+            .call1(py, (coro, state.loop_py.bind(py)))?;
+        cfut.call_method1(py, "add_done_callback", (cb,))?;
+        Ok(())
+    });
+    if let Err(err) = scheduled {
+        eprintln!("[fastapi-rs] failed to start websocket handler: {err}");
+        let _ = sink.send(Message::Close(None)).await;
+        return;
+    }
+
+    // Wait until the Python WebSocket wrapper registers its event callback.
+    if ready_rx.await.is_err() {
+        let _ = sink.send(Message::Close(None)).await;
+        return;
+    }
+    let callback: Option<Py<PyAny>> = {
+        let guard = bridge.callback.lock().ok();
+        guard.and_then(|g| {
+            g.as_ref()
+                .map(|cb| Python::attach(|py| cb.clone_ref(py)))
+        })
+    };
+
+    let mut stream_open = true;
+    let mut py_done = false;
+
+    loop {
+        tokio::select! {
+            _ = &mut done_rx => {
+                py_done = true;
+                if stream_open {
+                    let _ = sink
+                        .send(Message::Close(Some(CloseFrame { code: 1000, reason: "".into() })))
+                        .await;
+                    let _ = sink.close().await;
+                }
+                break;
+            }
+            cmd = out_rx.recv() => {
+                match cmd {
+                    Some(WsCommand::Text(t)) => {
+                        if sink.send(Message::Text(t.into())).await.is_err() {
+                            if let Some(cb) = &callback {
+                                ws_emit_close(cb, 1006, String::new());
+                            }
+                            break;
+                        }
+                    }
+                    Some(WsCommand::Binary(b)) => {
+                        if sink.send(Message::Binary(b.into())).await.is_err() {
+                            if let Some(cb) = &callback {
+                                ws_emit_close(cb, 1006, String::new());
+                            }
+                            break;
+                        }
+                    }
+                    Some(WsCommand::Ping(d)) => {
+                        if sink.send(Message::Ping(d.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(WsCommand::Close(code, reason)) => {
+                        let reason = truncate_ws_reason(&reason);
+                        let _ = sink
+                            .send(Message::Close(Some(CloseFrame { code, reason: reason.into() })))
+                            .await;
+                        let _ = sink.close().await;
+                        break;
+                    }
+                    None => break,
+                }
+            }
+            msg = stream.next(), if stream_open => {
+                match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        if let Some(cb) = &callback {
+                            ws_emit_text(cb, t.to_string());
+                        }
+                    }
+                    Some(Ok(Message::Binary(b))) => {
+                        if let Some(cb) = &callback {
+                            ws_emit_binary(cb, b.to_vec());
+                        }
+                    }
+                    Some(Ok(Message::Ping(d))) => {
+                        let _ = sink.send(Message::Pong(d)).await;
+                    }
+                    Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Close(frame))) => {
+                        let (code, reason) = match &frame {
+                            Some(f) => (f.code, f.reason.to_string()),
+                            None => (1005u16, String::new()),
+                        };
+                        if let Some(cb) = &callback {
+                            ws_emit_close(cb, code, reason);
+                        }
+                        let _ = sink.send(Message::Close(frame)).await;
+                        let _ = sink.close().await;
+                        stream_open = false;
+                        break;
+                    }
+                    Some(Err(_)) | None => {
+                        if let Some(cb) = &callback {
+                            ws_emit_close(cb, 1006, String::new());
+                        }
+                        stream_open = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Let the Python handler react to the close and run dependency cleanup.
+    if !py_done {
+        let _ = tokio::time::timeout(Duration::from_secs(5), &mut done_rx).await;
+    }
+    let _ = stream_open;
+}
+
+async fn handle_ws(
+    state: Arc<AppState>,
+    route_id: u32,
+    path_params: HashMap<String, String>,
+    addr: SocketAddr,
+    ws: WebSocketUpgrade,
+    req: AxumRequest,
+) -> AxumResponse {
+    let (parts, _body) = req.into_parts();
+    let native = NativeRequest {
+        route_id,
+        method: parts.method.as_str().to_string(),
+        path: parts.uri.path().to_string(),
+        query_string: parts.uri.query().unwrap_or("").to_string(),
+        query_pairs: parse_query_pairs(parts.uri.query()),
+        headers: collect_headers(&parts.headers),
+        path_params,
+        body: Bytes::new(),
+        client_host: Some(addr.ip().to_string()),
+        client_port: Some(addr.port()),
+    };
+    ws.on_upgrade(move |socket| async move {
+        run_ws_connection(state, native, socket).await;
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -379,13 +692,16 @@ async fn method_not_allowed_handler() -> AxumResponse {
 
 fn build_router(
     dispatcher: Py<PyAny>,
+    ws_dispatcher: Py<PyAny>,
     loop_py: Py<PyAny>,
     run_coroutine_threadsafe: Py<PyAny>,
     routes: Vec<(String, String, u32)>,
+    ws_routes: Vec<(String, u32)>,
     static_routes: Vec<StaticRoute>,
 ) -> Result<Router, String> {
     let state = Arc::new(AppState {
         dispatcher,
+        ws_dispatcher,
         loop_py,
         run_coroutine_threadsafe,
     });
@@ -447,6 +763,17 @@ fn build_router(
     let mut router = Router::<Arc<AppState>>::new();
     for (path, mr) in method_routers {
         router = router.route(&path, mr);
+    }
+    for (path, ws_id) in ws_routes {
+        let axum_path = to_axum_path(&path)?;
+        let handler = move |Path(path_params): Path<HashMap<String, String>>,
+                            State(state): State<Arc<AppState>>,
+                            ConnectInfo(addr): ConnectInfo<SocketAddr>,
+                            ws: WebSocketUpgrade,
+                            req: AxumRequest| async move {
+            handle_ws(state, ws_id, path_params, addr, ws, req).await
+        };
+        router = router.route(&axum_path, axum::routing::get(handler));
     }
     router = router
         .fallback(not_found_handler)
@@ -543,7 +870,6 @@ fn bind_socket(host: String, port: u16) -> PyResult<BoundListener> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (dispatcher, loop_py, routes, static_routes, host, port, reuse_port=false, listener=None))]
 fn start_server(
     py: Python<'_>,
     dispatcher: Py<PyAny>,
@@ -554,6 +880,8 @@ fn start_server(
     port: u16,
     reuse_port: bool,
     listener: Option<Py<BoundListener>>,
+    ws_dispatcher: Py<PyAny>,
+    ws_routes: Vec<(String, u32)>,
 ) -> PyResult<ServerHandle> {
     let asyncio = py.import("asyncio")?;
     let run_coroutine_threadsafe: Py<PyAny> = asyncio.getattr("run_coroutine_threadsafe")?.unbind();
@@ -580,9 +908,11 @@ fn start_server(
     let router = std::panic::catch_unwind(AssertUnwindSafe(|| {
         build_router(
             dispatcher,
+            ws_dispatcher,
             loop_py,
             run_coroutine_threadsafe,
             routes,
+            ws_routes,
             static_routes,
         )
     }))
@@ -626,6 +956,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ServerHandle>()?;
     m.add_class::<DoneCallback>()?;
     m.add_class::<BoundListener>()?;
+    m.add_class::<NativeWebSocket>()?;
+    m.add_class::<WsDoneCallback>()?;
     m.add_function(wrap_pyfunction!(start_server, m)?)?;
     m.add_function(wrap_pyfunction!(bind_socket, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

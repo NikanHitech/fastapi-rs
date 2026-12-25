@@ -19,6 +19,8 @@ from fastapi_rs import (
     RedirectResponse,
     Request,
     Response,
+    WebSocket,
+    WebSocketDisconnect,
 )
 
 lifespan_events: list[str] = []
@@ -229,3 +231,76 @@ async def route_dep():
 @app.get("/state")
 async def state_route():
     return {"value": getattr(app.state, "value", None)}
+
+
+# --- WebSocket routes -------------------------------------------------------
+
+
+async def ws_user(websocket: WebSocket) -> str:
+    return websocket.query_params.get("user", "guest")
+
+
+@app.websocket("/ws/echo/{client_id}")
+async def ws_echo(
+    websocket: WebSocket,
+    client_id: str,
+    token: str | None = None,
+    user: str = Depends(ws_user),
+):
+    await websocket.accept()
+    await websocket.send_json({"client_id": client_id, "token": token, "user": user})
+    try:
+        while True:
+            data = await websocket.receive_text()
+            await websocket.send_text(f"{client_id}:{data}")
+    except WebSocketDisconnect:
+        pass
+
+
+@app.websocket("/ws/json")
+async def ws_json(websocket: WebSocket):
+    await websocket.accept()
+    async for item in websocket.iter_json():
+        await websocket.send_json({"echo": item})
+
+
+@app.websocket("/ws/bytes")
+async def ws_bytes(websocket: WebSocket):
+    await websocket.accept()
+    while True:
+        try:
+            data = await websocket.receive_bytes()
+        except WebSocketDisconnect:
+            break
+        await websocket.send_bytes(b"bin:" + data)
+
+
+@app.websocket("/ws/secure")
+async def ws_secure(websocket: WebSocket, x_token: Annotated[str, Header()]):
+    await websocket.accept()
+    await websocket.send_text("ok:" + x_token)
+
+
+@app.websocket("/ws/typed")
+async def ws_typed(websocket: WebSocket, n: int):
+    await websocket.accept()
+    await websocket.send_text(str(n * 2))
+
+
+@app.websocket("/ws/close")
+async def ws_close(websocket: WebSocket):
+    await websocket.accept()
+    await websocket.send_text("going away")
+    await websocket.close(code=4001, reason="bye")
+
+
+ws_router = APIRouter(prefix="/wsapi")
+
+
+@ws_router.websocket("/ping")
+async def ws_router_ping(websocket: WebSocket):
+    await websocket.accept()
+    await websocket.send_text("router-pong")
+
+
+app.include_router(ws_router)

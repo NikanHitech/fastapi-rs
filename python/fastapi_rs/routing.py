@@ -52,6 +52,22 @@ class RouteDef:
         self.include_in_schema = include_in_schema
 
 
+class WebSocketRouteDef:
+    __slots__ = ("path", "endpoint", "name", "dependencies")
+
+    def __init__(
+        self,
+        path: str,
+        endpoint: Callable[..., Any],
+        name: str,
+        dependencies: list[DependsSpec],
+    ) -> None:
+        self.path = path
+        self.endpoint = endpoint
+        self.name = name
+        self.dependencies = dependencies
+
+
 class APIRouter:
     def __init__(
         self,
@@ -65,6 +81,7 @@ class APIRouter:
         self.tags = list(tags or [])
         self.dependencies = [_wrap_dep(d) for d in (dependencies or [])]
         self.routes: list[RouteDef] = []
+        self.ws_routes: list[WebSocketRouteDef] = []
 
     def add_api_route(
         self,
@@ -136,6 +153,40 @@ class APIRouter:
     def trace(self, path: str, **kwargs: Any):
         return self.api_route(path, methods=["TRACE"], **kwargs)
 
+    def add_api_websocket_route(
+        self,
+        path: str,
+        endpoint: Callable[..., Any],
+        *,
+        name: str | None = None,
+        dependencies: list[Any] | None = None,
+    ) -> Callable[..., Any]:
+        full_path = self.prefix + path if self.prefix else path
+        if not full_path.startswith("/"):
+            full_path = "/" + full_path
+        self.ws_routes.append(
+            WebSocketRouteDef(
+                path=full_path,
+                endpoint=endpoint,
+                name=name or getattr(endpoint, "__name__", "websocket"),
+                dependencies=list(self.dependencies) + [_wrap_dep(d) for d in (dependencies or [])],
+            )
+        )
+        return endpoint
+
+    def websocket(
+        self,
+        path: str,
+        *,
+        name: str | None = None,
+        dependencies: list[Any] | None = None,
+    ):
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+            self.add_api_websocket_route(path, func, name=name, dependencies=dependencies)
+            return func
+
+        return decorator
+
     def include_router(
         self,
         router: "APIRouter",
@@ -163,5 +214,17 @@ class APIRouter:
                     name=r.name,
                     dependencies=list(r.dependencies) + extra_deps,
                     include_in_schema=r.include_in_schema,
+                )
+            )
+        for wr in router.ws_routes:
+            new_path = self.prefix + (prefix or "") + wr.path
+            if not new_path.startswith("/"):
+                new_path = "/" + new_path
+            self.ws_routes.append(
+                WebSocketRouteDef(
+                    path=new_path,
+                    endpoint=wr.endpoint,
+                    name=wr.name,
+                    dependencies=list(wr.dependencies) + extra_deps,
                 )
             )

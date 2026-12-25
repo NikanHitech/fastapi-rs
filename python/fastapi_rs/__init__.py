@@ -16,6 +16,7 @@ from .responses import (
     Response,
 )
 from .routing import APIRouter
+from .websockets import WebSocket, WebSocketDisconnect
 
 __version__ = _core.__version__
 
@@ -23,6 +24,8 @@ __all__ = [
     "FastAPI",
     "APIRouter",
     "Request",
+    "WebSocket",
+    "WebSocketDisconnect",
     "Response",
     "JSONResponse",
     "PlainTextResponse",

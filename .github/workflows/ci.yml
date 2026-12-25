@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m venv .venv
           source .venv/bin/activate
-          python -m pip install --upgrade pip maturin "pydantic>=2.7" pytest httpx
+          python -m pip install --upgrade pip maturin "pydantic>=2.7" pytest httpx websockets
 
       - name: Build Rust extension
         run: |

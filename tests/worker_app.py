@@ -1,7 +1,7 @@
 """App launched as a subprocess by tests/test_workers.py."""
 import os
 
-from fastapi_rs import FastAPI
+from fastapi_rs import FastAPI, WebSocket, WebSocketDisconnect
 
 app = FastAPI()
 
@@ -9,6 +9,18 @@ app = FastAPI()
 @app.get("/pid")
 async def pid():
     return {"pid": os.getpid()}
+
+
+@app.websocket("/ws/pid")
+async def ws_pid(websocket: WebSocket):
+    await websocket.accept()
+    await websocket.send_text(str(os.getpid()))
+    try:
+        while True:
+            msg = await websocket.receive_text()
+            await websocket.send_text(f"echo:{msg}")
+    except WebSocketDisconnect:
+        pass
 
 
 @app.get("/ping")

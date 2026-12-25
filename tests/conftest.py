@@ -7,7 +7,7 @@ import pytest
 from tests import app_under_test
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def server():
     app = app_under_test.app
     app.state.value = "hello-state"

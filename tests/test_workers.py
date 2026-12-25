@@ -73,6 +73,30 @@ def test_multi_worker_distribution_and_shutdown():
             proc.wait()
 
 
+def test_websocket_works_under_workers():
+    from websockets.sync.client import connect
+
+    port = _free_port()
+    proc = _start_workers(port, 2)
+    try:
+        _wait_ready(port)
+        ws_url = f"ws://127.0.0.1:{port}/ws/pid"
+        pids: set[int] = set()
+        for _ in range(10):
+            with connect(ws_url, open_timeout=5) as ws:
+                pids.add(int(ws.recv(timeout=5)))
+                ws.send("hello")
+                assert ws.recv(timeout=5) == "echo:hello"
+        assert pids and os.getpid() not in pids
+
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
 def test_multi_worker_port_zero_is_resolved():
     proc = _start_workers(0, 2)
     try:

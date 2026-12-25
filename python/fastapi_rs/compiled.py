@@ -20,13 +20,20 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, from_json, to_json
 
+import sys
+
 from .exceptions import HTTPException
 from .params import BodySpec, DependsSpec, HeaderSpec, PathSpec, QuerySpec, _Spec
 from .requests import Request
 from .responses import _JSON_HEADERS, Response, _json_fallback, dumps_json
+from .websockets import WebSocket, WebSocketDisconnect
 
 _MISSING = object()
 _EMPTY = inspect.Parameter.empty
+
+
+def eprintln(*args: Any) -> None:
+    print(*args, file=sys.stderr, flush=True)
 _PATH_PARAM_RE = re.compile(r"\{([^}:]+)(?::[^}]+)?\}")
 _UNION_TYPES = (Union, types.UnionType)
 
@@ -164,6 +171,7 @@ class CompiledCallable:
         "body_embed",
         "dep_params",
         "req_param",
+        "ws_param",
     )
 
     def __init__(self, func: Any) -> None:
@@ -177,6 +185,7 @@ class CompiledCallable:
         self.body_embed = False
         self.dep_params: list[tuple[str | None, DependsSpec, "CompiledCallable"]] = []
         self.req_param: str | None = None
+        self.ws_param: str | None = None
 
     # -- extraction ---------------------------------------------------------
     def extract_params(self, ctx: "_RequestContext", kwargs: dict[str, Any], errors: list[dict[str, Any]]) -> None:
@@ -316,12 +325,14 @@ class _RequestContext:
         "_json",
         "dep_cache",
         "cleanups",
+        "websocket",
     )
 
     def __init__(self, native: Any, executor: Any) -> None:
         self.native = native
         self.executor = executor
         self.request: Request | None = None
+        self.websocket: WebSocket | None = None
         self._path: Any = _MISSING
         self._query: Any = _MISSING
         self._headers: Any = _MISSING
@@ -336,6 +347,12 @@ class _RequestContext:
             req = Request(self.native)
             self.request = req
         return req
+
+    def get_websocket(self) -> WebSocket:
+        ws = self.websocket
+        if ws is None:
+            raise RuntimeError("WebSocket can only be injected into websocket endpoints/dependencies")
+        return ws
 
     def path_params(self) -> dict[str, str]:
         pp = self._path
@@ -422,6 +439,7 @@ def compile_callable(
     scope: dict[Any, CompiledCallable],
     path_placeholders: set[str],
     extra_dependencies: tuple[Any, ...] | list[Any] = (),
+    websocket: bool = False,
 ) -> CompiledCallable:
     if not extra_dependencies:
         cached = scope.get(func)
@@ -472,6 +490,10 @@ def compile_callable(
             cf.req_param = pname
             continue
 
+        if isinstance(annotation, type) and issubclass(annotation, WebSocket):
+            cf.ws_param = pname
+            continue
+
         if assigned_default is not _EMPTY:
             default_val = assigned_default
         elif isinstance(spec, _Spec):
@@ -498,6 +520,11 @@ def compile_callable(
                 kind = "query"
         else:
             kind = "query"
+
+        if kind == "body" and websocket:
+            raise TypeError(
+                f"WebSocket endpoint '{cf.name}' cannot have body parameter '{pname}'"
+            )
 
         # body params are always required unless a default/None was provided
         if kind == "path":
@@ -616,6 +643,8 @@ async def resolve_callable(cf: CompiledCallable, ctx: _RequestContext, errors: l
         return None
     if cf.req_param is not None:
         kwargs[cf.req_param] = ctx.get_request()
+    if cf.ws_param is not None:
+        kwargs[cf.ws_param] = ctx.get_websocket()
     return await _invoke_func(cf, ctx, kwargs)
 
 
@@ -736,6 +765,46 @@ class CompiledRoute:
                 headers = hs
             body = to_json({"detail": exc.detail}, fallback=_json_fallback)
             return (exc.status_code, headers, body)
+        finally:
+            await ctx.close()
+
+
+class CompiledWsRoute:
+    __slots__ = ("route_id", "path", "func", "endpoint", "name")
+
+    def __init__(self, route_id: int, path: str, func: CompiledCallable, endpoint: Any, name: str) -> None:
+        self.route_id = route_id
+        self.path = path
+        self.func = func
+        self.endpoint = endpoint
+        self.name = name
+
+    async def invoke(self, native_req: Any, native_ws: Any, executor: Any) -> None:
+        ctx = _RequestContext(native_req, executor)
+        ws = WebSocket(native_req, native_ws)
+        ctx.websocket = ws
+        errors: list[dict[str, Any]] = []
+        try:
+            await resolve_callable(self.func, ctx, errors)
+            if errors:
+                eprintln(f"[fastapi-rs] websocket validation error on {self.path}: {errors}")
+                try:
+                    await ws.close(code=1008, reason="Validation error")
+                except Exception:
+                    pass
+        except WebSocketDisconnect:
+            pass
+        except HTTPException as exc:
+            try:
+                await ws.close(code=1000, reason=str(exc.detail)[:120])
+            except Exception:
+                pass
+        except Exception:
+            traceback.print_exc()
+            try:
+                await ws.close(code=1011, reason="Internal Server Error")
+            except Exception:
+                pass
         finally:
             await ctx.close()
 

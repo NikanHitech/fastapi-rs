@@ -74,16 +74,41 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - Sync endpoints/dependencies executed in a thread pool; async ones on the event loop
 - Graceful shutdown on `SIGINT` / `SIGTERM`, `app.stop()`, `port=0` support
 - Multi-worker mode: `app.run(..., workers=N)` — pre-fork shared listening socket (Linux/macOS)
+- WebSockets: `@app.websocket(path)`, `WebSocket` (`accept`, `receive_text/bytes/json`, `send_text/bytes/json`, `close`, `iter_*`), `WebSocketDisconnect`, path/query/header params + `Depends` (sync/async/generators)
 
 ### Roadmap
 
 - [x] Multi-worker mode (pre-fork shared listener)
-- [ ] WebSockets
+- [x] WebSockets
 - [ ] Streaming responses / SSE
 - [ ] File uploads (`Form`, `File`), `UploadFile`
 - [ ] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
+
+## WebSockets
+
+```python
+from fastapi_rs import FastAPI, WebSocket, WebSocketDisconnect
+
+app = FastAPI()
+
+@app.websocket("/ws/{room}")
+async def ws_endpoint(websocket: WebSocket, room: str, user: str = "guest"):
+    await websocket.accept()
+    await websocket.send_json({"room": room, "user": user})
+    try:
+        while True:
+            text = await websocket.receive_text()
+            await websocket.send_text(f"[{room}] {user}: {text}")
+    except WebSocketDisconnect:
+        pass
+```
+
+- Framing, ping/pong and close handshake are handled by the Rust core (axum WebSocket over tokio); inbound frames cross to Python through a callback scheduled on the asyncio loop, outbound frames go through an unbounded tokio channel.
+- Query/path/header params and `Depends` are compiled at startup just like HTTP routes; a dependency can also request the `WebSocket` object. Validation failure closes with code `1008`.
+- The handshake is auto-accepted by the Rust core before the Python handler runs; `await websocket.accept()` is kept for FastAPI compatibility (subprotocol negotiation and pre-accept rejection are not yet implemented).
+- Works under multi-worker mode as well.
 
 ## Multi-worker mode
 
@@ -104,7 +129,7 @@ Requirements: Python ≥ 3.11, Rust toolchain, [maturin](https://maturin.rs).
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install maturin "pydantic>=2.7" pytest httpx
+pip install maturin "pydantic>=2.7" pytest httpx websockets
 maturin develop --release      # builds the Rust extension into the venv
 pytest tests -q
 python examples/basic.py       # demo app on http://127.0.0.1:8015/docs

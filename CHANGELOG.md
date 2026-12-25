@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- WebSocket support: `@app.websocket(path)`, `APIRouter.websocket`,
+  `add_api_websocket_route`, `WebSocket` (`accept`, `receive`, `receive_text`,
+  `receive_bytes`, `receive_json`, `send_text`, `send_bytes`, `send_json`,
+  `close`, `ping`, `iter_text/bytes/json`), `WebSocketDisconnect`.
+  Rust core handles framing/ping-pong/close via axum WebSocket and bridges
+  frames to Python on the asyncio loop; path/query/header params and `Depends`
+  work in WebSocket handlers and validation errors close with code 1008.
+- Tests: WebSocket echo/json/binary, dependency + validation close, custom
+  close code/reason, router prefix, HTTP-on-WS-path rejection, WS under workers.
 - Multi-worker mode: `app.run(..., workers=N)` using a pre-fork shared listening
   socket. The parent binds once (`_core.bind_socket`) and forked workers clone
   the inherited fd, each with its own asyncio loop, Rust tokio runtime and

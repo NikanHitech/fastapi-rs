@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 from . import _core
 from .compiled import (
     CompiledRoute,
+    CompiledWsRoute,
     _json_fallback,
     body_meta,
     compile_callable,
@@ -65,6 +66,8 @@ class FastAPI:
         self.state = SimpleNamespace()
         self._plans: list[CompiledRoute] = []
         self._routes_for_rust: list[tuple[str, str, int]] = []
+        self._ws_plans: list[CompiledWsRoute] = []
+        self._ws_routes_for_rust: list[tuple[str, int]] = []
         self._executor: ThreadPoolExecutor | None = None
         self._handle: Any = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -105,6 +108,12 @@ class FastAPI:
 
     def add_api_route(self, path: str, endpoint: Callable[..., Any], **kwargs: Any):
         return self.router.add_api_route(path, endpoint, **kwargs)
+
+    def websocket(self, path: str, **kwargs: Any):
+        return self.router.websocket(path, **kwargs)
+
+    def add_api_websocket_route(self, path: str, endpoint: Callable[..., Any], **kwargs: Any):
+        return self.router.add_api_websocket_route(path, endpoint, **kwargs)
 
     def include_router(self, router: APIRouter, **kwargs: Any) -> None:
         self.router.include_router(router, **kwargs)
@@ -157,6 +166,27 @@ class FastAPI:
                 routes_for_rust.append((m, r.path, idx))
         self._plans = plans
         self._routes_for_rust = routes_for_rust
+
+        ws_plans: list[CompiledWsRoute] = []
+        ws_routes_for_rust: list[tuple[str, int]] = []
+        for ws_idx, wr in enumerate(self.router.ws_routes):
+            placeholders = parse_placeholders(wr.path)
+            scope = {}
+            cf = compile_callable(
+                wr.endpoint,
+                scope,
+                placeholders,
+                extra_dependencies=wr.dependencies,
+                websocket=True,
+            )
+            if cf.kind != "async":
+                raise TypeError(
+                    f"WebSocket endpoint '{cf.name}' must be an async function"
+                )
+            ws_plans.append(CompiledWsRoute(ws_idx, wr.path, cf, wr.endpoint, wr.name))
+            ws_routes_for_rust.append((wr.path, ws_idx))
+        self._ws_plans = ws_plans
+        self._ws_routes_for_rust = ws_routes_for_rust
 
     def openapi(self) -> dict[str, Any]:
         if not self._plans and self.router.routes:
@@ -216,9 +246,17 @@ class FastAPI:
             return response
         raise TypeError(f"middleware must return a Response, got {type(response).__name__}")
 
+    async def _dispatch_ws(self, native_req: Any, native_ws: Any) -> None:
+        try:
+            plan = self._ws_plans[native_req.route_id]
+            await plan.invoke(native_req, native_ws, self._executor)
+        except Exception:
+            traceback.print_exc()
+
     async def _serve(
         self,
         routes: list[tuple[str, str, int]],
+        ws_routes: list[tuple[str, int]],
         static: list[tuple[str, str, int, list[tuple[bytes, bytes]], bytes]],
         host: str,
         port: int,
@@ -234,7 +272,16 @@ class FastAPI:
         handle = None
         try:
             handle = _core.start_server(
-                self._dispatch, loop, routes, static, host, port, False, listener
+                self._dispatch,
+                loop,
+                routes,
+                static,
+                host,
+                port,
+                False,
+                listener,
+                self._dispatch_ws,
+                ws_routes,
             )
             self._handle = handle
             self._loop = loop
@@ -289,12 +336,14 @@ class FastAPI:
         )
         self._executor = executor
         routes = self._routes_for_rust
+        ws_routes = self._ws_routes_for_rust
         static = self._build_static_routes()
         message_prefix = f"INFO:     fastapi-rs (Rust core) running on http://{host}:"
         try:
             asyncio.run(
                 self._serve(
                     routes,
+                    ws_routes,
                     static,
                     host,
                     port,
@@ -314,6 +363,7 @@ class FastAPI:
             )
         self._compile()
         routes = self._routes_for_rust
+        ws_routes = self._ws_routes_for_rust
         static = self._build_static_routes()
         # Bind once in the parent; forked workers inherit/clone this fd and all
         # accept from the same kernel queue (pre-fork model, works on macOS & Linux).
@@ -341,7 +391,7 @@ class FastAPI:
             for i in range(workers):
                 p = ctx.Process(
                     target=_worker_entry,
-                    args=(self, routes, static, host, port, i, bound),
+                    args=(self, routes, ws_routes, static, host, port, i, bound),
                     name=f"fastapi-rs-worker-{i}",
                 )
                 p.start()
@@ -415,6 +465,7 @@ class FastAPI:
 def _worker_entry(
     app: FastAPI,
     routes: list[tuple[str, str, int]],
+    ws_routes: list[tuple[str, int]],
     static: list[tuple[str, str, int, list[tuple[bytes, bytes]], bytes]],
     host: str,
     port: int,
@@ -434,6 +485,7 @@ def _worker_entry(
         asyncio.run(
             app._serve(
                 routes,
+                ws_routes,
                 static,
                 host,
                 port,

@@ -6,7 +6,7 @@ Docs: http://127.0.0.1:8015/docs
 from __future__ import annotations
 
 from fastapi_rs import Body, Depends, FastAPI, Header, HTTPException, Query, Path
-from fastapi_rs import BaseModel
+from fastapi_rs import BaseModel, WebSocket, WebSocketDisconnect
 from typing import Annotated
 
 
@@ -47,6 +47,18 @@ async def create_item(item_id: int, item: Item):
 @app.get("/sync")
 def sync_route():
     return {"ok": True, "thread": True}
+
+
+@app.websocket("/ws/{room}")
+async def ws_room(websocket: WebSocket, room: str, user: str = "guest"):
+    await websocket.accept()
+    await websocket.send_json({"room": room, "user": user})
+    try:
+        while True:
+            text = await websocket.receive_text()
+            await websocket.send_text(f"[{room}] {user}: {text}")
+    except WebSocketDisconnect:
+        pass
 
 
 if __name__ == "__main__":
