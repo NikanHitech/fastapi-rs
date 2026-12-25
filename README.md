@@ -61,7 +61,7 @@ Apple M4 Pro, macOS, release build. Aggregate throughput of 4 parallel `ab -k -n
 
 Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 req/s on `GET /ping`; ~39,900 vs ~7,900 on `GET /items/5?q=x`.
 
-`ab` is single-threaded, so single-client absolute numbers are client-bound; see [`bench/README.md`](bench/README.md).
+`ab` is single-threaded, so single-client absolute numbers are client-bound; see [`bench/README.md`](https://github.com/NikanHitech/fastapi-rs/blob/main/bench/README.md).
 
 ## Features (phase 1 — MVP)
 
@@ -164,7 +164,7 @@ python examples/basic.py        # demo app on http://127.0.0.1:8015/docs
 > If `static.crates.io` is unreachable on your network, add a crates.io mirror in
 > `.cargo/config.toml` (this file is intentionally git-ignored).
 
-See [`RELEASING.md`](RELEASING.md) for how new versions are published to PyPI.
+See [`RELEASING.md`](https://github.com/NikanHitech/fastapi-rs/blob/main/RELEASING.md) for how new versions are published to PyPI.
 
 ## Project layout
 
