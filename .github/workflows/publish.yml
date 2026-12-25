@@ -105,7 +105,10 @@ jobs:
   build-macos-wheels:
     name: Build macOS wheels (Intel + Apple Silicon)
     needs: test
-    runs-on: macos-latest
+    # macos-latest is arm64 and its runner pool is frequently capacity-constrained
+    # (queued jobs can be cancelled after 15 min). The Intel runner has capacity and
+    # cross-compiles the aarch64 slice with Apple's toolchain (the crate is abi3).
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -117,8 +120,6 @@ jobs:
         with:
           targets: x86_64-apple-darwin,aarch64-apple-darwin
 
-      # Build both architectures in a single macOS job: a second macOS matrix
-      # job can sit queued for arm64 runner capacity and time out after 15 min.
       - name: Build wheel (x86_64)
         uses: PyO3/maturin-action@v1
         with:
