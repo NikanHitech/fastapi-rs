@@ -914,6 +914,8 @@ class CompiledRoute:
         "parameters_meta",
         "body_meta",
         "response_schema",
+        "responses",
+        "response_description",
     )
 
     def __init__(
@@ -933,6 +935,8 @@ class CompiledRoute:
         parameters_meta: list[dict[str, Any]],
         body_meta: dict[str, Any] | None,
         response_schema: dict[str, Any] | None,
+        responses: dict[Any, Any] | None = None,
+        response_description: str = "Successful Response",
     ) -> None:
         self.route_id = route_id
         self.method = method
@@ -949,6 +953,8 @@ class CompiledRoute:
         self.parameters_meta = parameters_meta
         self.body_meta = body_meta
         self.response_schema = response_schema
+        self.responses = responses
+        self.response_description = response_description
 
     async def invoke(
         self,
@@ -1067,16 +1073,30 @@ class CompiledWsRoute:
 # ---------------------------------------------------------------------------
 
 
-def parameter_metas(cf: CompiledCallable) -> list[dict[str, Any]]:
-    metas: list[dict[str, Any]] = []
-    groups = (
+def _collect_param_groups(cf: CompiledCallable, seen: set[int]) -> list[tuple[list[ValueParam], str]]:
+    if id(cf) in seen:
+        return []
+    seen.add(id(cf))
+    groups: list[tuple[list[ValueParam], str]] = [
         (cf.path_params, "path"),
         (cf.query_params, "query"),
         (cf.header_params, "header"),
         (cf.cookie_params, "cookie"),
-    )
-    for group, kind in groups:
+    ]
+    for _pname, _spec, sub in cf.dep_params:
+        groups.extend(_collect_param_groups(sub, seen))
+    return groups
+
+
+def parameter_metas(cf: CompiledCallable) -> list[dict[str, Any]]:
+    metas: list[dict[str, Any]] = []
+    seen_names: set[tuple[str, str]] = set()
+    for group, kind in _collect_param_groups(cf, set()):
         for p in group:
+            key = (kind, p.schema_name)
+            if key in seen_names:
+                continue
+            seen_names.add(key)
             schema = p.adapter.json_schema()
             if not p.required and p.default is not None and isinstance(p.default, (str, int, float, bool)):
                 schema = {**schema, "default": p.default}

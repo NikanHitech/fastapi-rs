@@ -17,6 +17,8 @@
       `RedirectResponse`, `StreamingResponse`, `status`
 - [x] `Request` with headers, query params (`getlist`), cookies, client, URL, body/json,
       state
+- [x] `StaticFiles` via `app.mount("/static", StaticFiles(...))`, `CORSMiddleware` via
+      `app.add_middleware(...)` (real preflight interception before routing)
 - [x] `@app.middleware("http")`
 - [x] Custom `@app.exception_handler(...)` (exception classes, `RequestValidationError`,
       HTTP status codes) and `BackgroundTasks`
@@ -36,7 +38,8 @@
 - [x] Streaming responses / SSE
 - [x] File uploads (`Form`, `File`), `UploadFile`
 - [x] Custom `exception_handler`, `BackgroundTasks`
-- [ ] Static files, TLS (rustls)
+- [x] Static files (`StaticFiles`, `app.mount(...)`) and `CORSMiddleware`
+- [ ] TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
 
 ## Releases
@@ -51,6 +54,10 @@
 - Custom exception handlers (`@app.exception_handler` for exception classes, HTTP status
   codes and `RequestValidationError`) and `BackgroundTasks` (sync/async tasks run after
   the response or stream, before dependency teardown)
+- `StaticFiles` via `app.mount(...)` (safe path resolution, MIME types, `html=True`) and
+  `CORSMiddleware` via `app.add_middleware(...)` with real preflight interception in the
+  Rust router; OpenAPI now includes parameters declared in dependencies, plus
+  `responses=` and `response_description` route options
 
 ### v0.2.0 — PyPI release
 

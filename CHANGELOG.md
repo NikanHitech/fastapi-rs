@@ -23,6 +23,13 @@
   **kwargs)`; sync tasks run in the thread pool, async tasks are awaited, tasks run in
   order after the response (or after a streaming response finishes) and before `yield`
   dependency teardown.
+- Static files and CORS: `StaticFiles` mounted with `app.mount("/static", StaticFiles(
+  directory=..., html=...))` (safe path resolution, MIME types, off-loop reads) and
+  `CORSMiddleware` registered with `app.add_middleware(...)`; the Rust router dispatches
+  CORS preflight `OPTIONS` requests to Python middleware before method matching.
+- OpenAPI improvements: parameters declared inside `Depends` dependencies are included in
+  operations, and routes accept `responses={...}` (raw dicts, `{"model": Model}` or
+  Pydantic types) plus `response_description`.
 
 ## [0.2.0] - 2026-12-25
 

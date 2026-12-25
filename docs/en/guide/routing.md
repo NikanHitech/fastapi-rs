@@ -78,6 +78,8 @@ All decorators accept the same keyword arguments:
 | `description` | `None` | Operation description (defaults to the docstring) |
 | `name` | function name | Operation name used in OpenAPI `operationId` |
 | `include_in_schema` | `True` | Set to `False` to hide the route from OpenAPI |
+| `response_description` | `"Successful Response"` | Description of the default success response in OpenAPI |
+| `responses` | `None` | Extra documented responses per status code (see [OpenAPI](#openapi-and-interactive-docs)) |
 | `dependencies` | `None` | List of `Depends(...)` run before the handler (see [Dependencies](dependencies.md)) |
 
 ```python
@@ -190,3 +192,29 @@ automatically.
   `openapi_url` also disables `/docs` and `/redoc`.
 
 You can inspect the generated schema programmatically with `app.openapi()`.
+
+### Additional responses
+
+Document non-default responses with `responses={...}`. Each value may be a raw OpenAPI
+response object (with `description`, `content`, …) or a Pydantic model / type via
+`"model"`:
+
+```python
+class ErrorOut(BaseModel):
+    detail: str
+
+@app.get(
+    "/items/{item_id}",
+    response_model=ItemOut,
+    response_description="The requested item",
+    responses={
+        404: {"model": ErrorOut, "description": "Item not found"},
+        403: {"description": "Forbidden"},
+    },
+)
+async def get_item(item_id: int):
+    ...
+```
+
+Parameters declared inside `Depends` dependencies (headers, cookies, query, path) are
+included in the OpenAPI operation automatically.

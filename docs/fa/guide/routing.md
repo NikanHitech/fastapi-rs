@@ -78,6 +78,8 @@ app.add_api_route("/manual", handler, methods=["GET"])
 | `description` | `None` | توضیح عملیات (پیش‌فرض: docstring) |
 | `name` | نام تابع | نام عملیات که در `operationId` مربوط به OpenAPI استفاده می‌شود |
 | `include_in_schema` | `True` | مقدار `False` مسیر را از OpenAPI پنهان می‌کند |
+| `response_description` | `"Successful Response"` | توضیح پاسخ موفق پیش‌فرض در OpenAPI |
+| `responses` | `None` | پاسخ‌های مستند اضافه برای هر کد وضعیت (به [OpenAPI](#openapi-و-مستندات-تعاملی) نگاه کنید) |
 | `dependencies` | `None` | لیستی از `Depends(...)` که پیش از هندلر اجرا می‌شوند (به [وابستگی‌ها](dependencies.md) نگاه کنید) |
 
 ```python
@@ -193,3 +195,29 @@ docstringها، پارامترها، بدنه‌های درخواست، `respons
   کنید. غیرفعال کردن `openapi_url` باعث غیرفعال شدن `/docs` و `/redoc` هم می‌شود.
 
 می‌توانید طرح‌وارهٔ تولیدشده را به‌صورت برنامه‌نویسی با `app.openapi()` ببینید.
+
+### پاسخ‌های اضافه
+
+پاسخ‌های غیرپیش‌فرض را با `responses={...}` مستند کنید. هر مقدار می‌تواند یک شیء پاسخ
+خام OpenAPI (با `description`، `content`، …) یا یک مدل/نوع Pydantic از طریق `"model"`
+باشد:
+
+```python
+class ErrorOut(BaseModel):
+    detail: str
+
+@app.get(
+    "/items/{item_id}",
+    response_model=ItemOut,
+    response_description="The requested item",
+    responses={
+        404: {"model": ErrorOut, "description": "Item not found"},
+        403: {"description": "Forbidden"},
+    },
+)
+async def get_item(item_id: int):
+    ...
+```
+
+پارامترهایی که داخل وابستگی‌های `Depends` تعریف می‌شوند (هدر، کوکی، query، مسیر)
+به‌صورت خودکار در عملیات OpenAPI قرار می‌گیرند.

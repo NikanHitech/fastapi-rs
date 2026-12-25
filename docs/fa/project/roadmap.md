@@ -17,6 +17,8 @@
       `RedirectResponse`، `StreamingResponse`، `status`
 - [x] `Request` با هدرها، پارامترهای query (`getlist`)، کوکی‌ها، client، URL،
       body/json و state
+- [x] `StaticFiles` با `app.mount("/static", StaticFiles(...))` و `CORSMiddleware` با
+      `app.add_middleware(...)` (رهگیری واقعی preflight پیش از مسیریابی)
 - [x] `@app.middleware("http")`
 - [x] `@app.exception_handler(...)` سفارشی (کلاس‌های استثنا، `RequestValidationError`،
       کدهای وضعیت HTTP) و `BackgroundTasks`
@@ -37,7 +39,8 @@
 - [x] پاسخ‌های جریانی (streaming) / SSE
 - [x] آپلود فایل (`Form`، `File`)، `UploadFile`
 - [x] `exception_handler` سفارشی، `BackgroundTasks`
-- [ ] فایل‌های استاتیک، TLS (rustls)
+- [x] فایل‌های استاتیک (`StaticFiles`، `app.mount(...)`) و `CORSMiddleware`
+- [ ] TLS (rustls)
 - [ ] بهینه‌سازی‌های بیشتر مسیر داغ و مجموعهٔ تست بار کامل (wrk/oha)
 
 ## نسخه‌ها
@@ -52,6 +55,10 @@
 - هندلرهای سفارشی استثنا (`@app.exception_handler` برای کلاس‌های استثنا، کدهای وضعیت
   HTTP و `RequestValidationError`) و `BackgroundTasks` (تسک‌های sync/async بعد از پاسخ
   یا استریم و پیش از پاک‌سازی وابستگی‌ها)
+- `StaticFiles` با `app.mount(...)` (حل امن مسیر، نوع MIME، `html=True`) و
+  `CORSMiddleware` با `app.add_middleware(...)` همراه با رهگیری واقعی preflight در روتر
+  Rust؛ OpenAPI اکنون پارامترهای تعریف‌شده در وابستگی‌ها و همچنین گزینه‌های `responses=`
+  و `response_description` را شامل می‌شود
 
 ### v0.2.0 — انتشار روی PyPI
 

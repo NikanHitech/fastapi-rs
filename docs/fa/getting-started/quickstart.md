@@ -113,4 +113,5 @@ async def async_handler():
 - [وابستگی‌ها](../guide/dependencies.md) — `Depends`، کش کردن و پاک‌سازی مولدها
 - [استریم و SSE](../guide/streaming.md) — `StreamingResponse` و Server-Sent Events
 - [استثناها و تسک‌های پس‌زمینه](../guide/exceptions-background.md) — `exception_handler`، `BackgroundTasks`
+- [فایل‌های استاتیک و CORS](../guide/static-cors.md) — `StaticFiles`، `CORSMiddleware`
 - [WebSocketها](../guide/websockets.md) — `@app.websocket(path)`

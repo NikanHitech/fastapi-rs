@@ -5,6 +5,8 @@ import inspect
 import re
 from typing import Any
 
+from pydantic import TypeAdapter
+
 _PATH_CONV_RE = re.compile(r"\{([^}:]+)(?::[^}]+)?\}")
 
 
@@ -123,18 +125,44 @@ def build_openapi_schema(app: Any) -> dict[str, Any]:
         resp_schema = _model_schema(plan.response_schema, components) if plan.response_schema else {}
         responses: dict[str, Any] = {
             str(plan.status_code): {
-                "description": "Successful Response",
+                "description": plan.response_description,
                 "content": {"application/json": {"schema": resp_schema}},
             }
         }
+        for raw_status, raw_resp in (plan.responses or {}).items():
+            status_key = str(raw_status)
+            if isinstance(raw_resp, dict):
+                entry = dict(raw_resp)
+                model = entry.pop("model", None)
+                if model is not None:
+                    model_schema = _model_schema(TypeAdapter(model).json_schema(), components)
+                    entry.setdefault("description", "Successful Response")
+                    entry.setdefault(
+                        "content", {"application/json": {"schema": model_schema}}
+                    )
+                entry.setdefault("description", "")
+                responses[status_key] = entry
+            else:
+                model_schema = _model_schema(
+                    TypeAdapter(raw_resp).json_schema(), components
+                )
+                responses[status_key] = {
+                    "description": "Successful Response",
+                    "content": {"application/json": {"schema": model_schema}},
+                }
         if params or plan.body_meta:
             uses_422 = True
-            responses["422"] = {
-                "description": "Validation Error",
-                "content": {
-                    "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+            responses.setdefault(
+                "422",
+                {
+                    "description": "Validation Error",
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/HTTPValidationError"}
+                        }
+                    },
                 },
-            }
+            )
         op["responses"] = responses
         path_item[method_key] = op
 

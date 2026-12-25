@@ -23,6 +23,8 @@ class RouteDef:
         "name",
         "dependencies",
         "include_in_schema",
+        "responses",
+        "response_description",
     )
 
     def __init__(
@@ -38,6 +40,8 @@ class RouteDef:
         name: str,
         dependencies: list[DependsSpec],
         include_in_schema: bool,
+        responses: dict[Any, Any] | None = None,
+        response_description: str = "Successful Response",
     ) -> None:
         self.path = path
         self.methods = methods
@@ -50,6 +54,8 @@ class RouteDef:
         self.name = name
         self.dependencies = dependencies
         self.include_in_schema = include_in_schema
+        self.responses = responses
+        self.response_description = response_description
 
 
 class WebSocketRouteDef:
@@ -97,6 +103,8 @@ class APIRouter:
         name: str | None = None,
         dependencies: list[Any] | None = None,
         include_in_schema: bool = True,
+        responses: dict[Any, Any] | None = None,
+        response_description: str = "Successful Response",
         **kwargs: Any,
     ) -> Callable[..., Any]:
         if methods is None:
@@ -118,6 +126,8 @@ class APIRouter:
             name=name or getattr(endpoint, "__name__", "endpoint"),
             dependencies=list(self.dependencies) + [_wrap_dep(d) for d in (dependencies or [])],
             include_in_schema=include_in_schema,
+            responses=responses,
+            response_description=response_description,
         )
         self.routes.append(route)
         return endpoint
@@ -214,6 +224,8 @@ class APIRouter:
                     name=r.name,
                     dependencies=list(r.dependencies) + extra_deps,
                     include_in_schema=r.include_in_schema,
+                    responses=r.responses,
+                    response_description=r.response_description,
                 )
             )
         for wr in router.ws_routes:

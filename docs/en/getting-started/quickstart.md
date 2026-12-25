@@ -113,4 +113,5 @@ plain `def` handlers are offloaded to a thread pool.
 - [Dependencies](../guide/dependencies.md) — `Depends`, caching and generator teardown
 - [Streaming & SSE](../guide/streaming.md) — `StreamingResponse` and Server-Sent Events
 - [Exceptions & background tasks](../guide/exceptions-background.md) — `exception_handler`, `BackgroundTasks`
+- [Static files & CORS](../guide/static-cors.md) — `StaticFiles`, `CORSMiddleware`
 - [WebSockets](../guide/websockets.md) — `@app.websocket(path)`

@@ -127,6 +127,51 @@ class FastAPI:
             return func
         return decorator
 
+    def add_middleware(self, middleware_class: Any, **options: Any) -> None:
+        """Add a class-based middleware such as ``CORSMiddleware``."""
+        instance = middleware_class(**options)
+
+        async def mw(request: Request, call_next: Callable[..., Any]) -> Response:
+            return await instance(request, call_next)
+
+        self.user_middleware.insert(0, mw)
+
+    def mount(self, path: str, app: Any, name: str | None = None) -> None:
+        """Mount a ``StaticFiles`` directory at ``path``."""
+        from .staticfiles import StaticFiles
+
+        if not isinstance(app, StaticFiles):
+            raise TypeError("mount() currently supports StaticFiles instances only")
+        files = app
+        prefix = path.rstrip("/") or ""
+
+        async def static_handler(path: str = "") -> Response:
+            return await files.get_response(path)
+
+        if prefix:
+            self.router.add_api_route(
+                prefix + "/{path:path}",
+                static_handler,
+                methods=["GET"],
+                include_in_schema=False,
+                name=name or "static",
+            )
+            self.router.add_api_route(
+                prefix,
+                static_handler,
+                methods=["GET"],
+                include_in_schema=False,
+                name=name or "static",
+            )
+        else:
+            self.router.add_api_route(
+                "/{path:path}",
+                static_handler,
+                methods=["GET"],
+                include_in_schema=False,
+                name=name or "static",
+            )
+
     # -- exception handlers -------------------------------------------------
     def add_exception_handler(self, exc_class: Any, handler: Callable[..., Any]) -> None:
         """Register a handler for an exception class (or HTTP status code)."""
@@ -171,6 +216,8 @@ class FastAPI:
                 parameters_meta=parameter_metas(cf),
                 body_meta=body_meta(cf),
                 response_schema=response_schema,
+                responses=r.responses,
+                response_description=r.response_description,
             )
             plans.append(plan)
             for m in r.methods:
@@ -232,10 +279,36 @@ class FastAPI:
     # -- runtime ------------------------------------------------------------
     async def _dispatch(self, native: Any):
         try:
+            if native.route_id == 0xFFFFFFFF:
+                return await self._dispatch_options(native)
             return await self._handle_raw(native)
         except Exception:
             traceback.print_exc()
             return (500, _JSON_HEADERS, b'{"detail":"Internal Server Error"}')
+
+    async def _dispatch_options(self, native: Any) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
+        request = Request(native)
+
+        async def core_app(req: Request) -> Response:
+            return JSONResponse({"detail": "Method Not Allowed"}, status_code=405)
+
+        mws = self.user_middleware
+        if not mws:
+            response = await core_app(request)
+            return response.raw()
+        app: Callable[..., Any] = core_app
+        for mw in reversed(mws):
+            prev = app
+
+            async def app(req: Request, _mw=mw, _prev=prev) -> Response:  # type: ignore[no-redef]
+                return await _mw(req, _prev)
+
+        response = await app(request)
+        if isinstance(response, Response):
+            return response.raw()
+        if isinstance(response, tuple):
+            return response
+        raise TypeError(f"middleware must return a Response, got {type(response).__name__}")
 
     async def _handle_raw(self, native: Any) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
         plan = self._plans[native.route_id]

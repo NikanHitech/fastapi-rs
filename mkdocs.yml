@@ -71,6 +71,7 @@ nav:
       - Exceptions & background tasks: guide/exceptions-background.md
       - WebSockets: guide/websockets.md
       - Multi-worker mode: guide/workers.md
+      - Static files & CORS: guide/static-cors.md
   - Performance:
       - Benchmarks: performance/benchmarks.md
   - Project:
@@ -132,6 +133,7 @@ plugins:
             "Exceptions & background tasks": استثناها و تسک‌های پس‌زمینه
             WebSockets: وب‌سوکت‌ها
             "Multi-worker mode": حالت چندکارگری
+            "Static files & CORS": فایل‌های استاتیک و CORS
             Performance: کارایی
             Benchmarks: بنچمارک‌ها
             Project: پروژه

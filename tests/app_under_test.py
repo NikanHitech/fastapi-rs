@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path as FsPath
 from typing import Annotated
 
 from fastapi_rs import (
@@ -11,6 +12,7 @@ from fastapi_rs import (
     BaseModel,
     Body,
     Cookie,
+    CORSMiddleware,
     Depends,
     FastAPI,
     File,
@@ -24,6 +26,7 @@ from fastapi_rs import (
     RedirectResponse,
     Request,
     Response,
+    StaticFiles,
     StreamingResponse,
     UploadFile,
     WebSocket,
@@ -471,3 +474,37 @@ def teapot_handler(request: Request, exc: HTTPException):
 @app.get("/teapot")
 async def teapot_route():
     raise HTTPException(status_code=418, detail="short and stout")
+
+
+# --- Static files, CORS & OpenAPI extras ---------------------------------
+
+
+class ErrorOut(BaseModel):
+    detail: str
+
+
+@app.get(
+    "/responses",
+    response_model=ItemOut,
+    response_description="The item",
+    responses={
+        404: {"model": ErrorOut, "description": "Not found"},
+        403: {"description": "Forbidden"},
+    },
+)
+async def responses_route():
+    return {"name": "x", "price": 1.5}
+
+
+STATIC_DIR = FsPath(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR, html=True))
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://example.com"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["x-token", "content-type"],
+    allow_credentials=True,
+    expose_headers=["x-total"],
+    max_age=123,
+)

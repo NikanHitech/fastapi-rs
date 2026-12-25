@@ -18,7 +18,9 @@ from .responses import (
     StreamingResponse,
 )
 from .routing import APIRouter
+from .staticfiles import StaticFiles
 from .uploads import UploadFile
+from .cors import CORSMiddleware
 from .websockets import WebSocket, WebSocketDisconnect
 
 __version__ = _core.__version__
@@ -47,6 +49,8 @@ __all__ = [
     "Form",
     "File",
     "UploadFile",
+    "StaticFiles",
+    "CORSMiddleware",
     "BackgroundTasks",
     "BaseModel",
     "Field",

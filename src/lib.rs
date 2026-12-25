@@ -804,6 +804,42 @@ fn json_error_response(status: StatusCode, body: &'static [u8]) -> AxumResponse 
     resp
 }
 
+async fn handle_method_fallback(
+    state: Arc<AppState>,
+    addr: SocketAddr,
+    req: AxumRequest,
+) -> AxumResponse {
+    if req.method() != axum::http::Method::OPTIONS
+        || !req.headers().contains_key("access-control-request-method")
+    {
+        return method_not_allowed_handler().await;
+    }
+    let (parts, _body) = req.into_parts();
+    let path = parts.uri.path().to_string();
+    let query_string = parts.uri.query().unwrap_or("").to_string();
+    let query_pairs = parse_query_pairs(Some(query_string.as_str()));
+    let headers = collect_headers(&parts.headers);
+    let native = NativeRequest {
+        route_id: u32::MAX,
+        method: parts.method.as_str().to_string(),
+        path,
+        query_string,
+        query_pairs,
+        headers,
+        path_params: HashMap::new(),
+        body: Bytes::new(),
+        client_host: Some(addr.ip().to_string()),
+        client_port: Some(addr.port()),
+    };
+    match call_python(state, native).await {
+        Ok(raw) => build_response(raw),
+        Err(err) => {
+            eprintln!("[fastapi-rs] error: {err}");
+            build_response(RawResponse::internal_error())
+        }
+    }
+}
+
 async fn not_found_handler() -> AxumResponse {
     json_error_response(StatusCode::NOT_FOUND, b"{\"detail\":\"Not Found\"}")
 }
@@ -884,6 +920,11 @@ fn build_router(
 
     let mut router = Router::<Arc<AppState>>::new();
     for (path, mr) in method_routers {
+        let mr = mr.fallback(
+            |State(state): State<Arc<AppState>>,
+             ConnectInfo(addr): ConnectInfo<SocketAddr>,
+             req: AxumRequest| async move { handle_method_fallback(state, addr, req).await },
+        );
         router = router.route(&path, mr);
     }
     for (path, ws_id) in ws_routes {
