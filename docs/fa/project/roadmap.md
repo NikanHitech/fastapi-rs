@@ -6,6 +6,8 @@
 - [x] `@app.get/post/put/delete/patch/head/options/trace`، `add_api_route`، `api_route`
 - [x] پارامترهای مسیر / query / header / body — هم با سبک `Annotated[T, Query(...)]` و هم
       با سبک مقدار پیش‌فرض
+- [x] `Form`، `File`، `UploadFile` (تک‌فایل/چندفایل/اختیاری و پارامتر `bytes`) و
+      پارامترهای `Cookie`
 - [x] مدل‌های Pydantic v2، محدودیت‌ها (`gt`، `min_length`، `pattern`، …)،
       `Body(embed=True)`، چند پارامتر بدنه
 - [x] `Depends` (sync، async، مولدهای sync/async با پاک‌سازی، کش در هر درخواست،
@@ -31,7 +33,7 @@
 - [x] حالت چندکارگری (listener مشترک pre-fork)
 - [x] WebSocketها
 - [x] پاسخ‌های جریانی (streaming) / SSE
-- [ ] آپلود فایل (`Form`، `File`)، `UploadFile`
+- [x] آپلود فایل (`Form`، `File`)، `UploadFile`
 - [ ] `exception_handler` سفارشی، `BackgroundTasks`
 - [ ] فایل‌های استاتیک، TLS (rustls)
 - [ ] بهینه‌سازی‌های بیشتر مسیر داغ و مجموعهٔ تست بار کامل (wrk/oha)
@@ -42,6 +44,9 @@
 
 - `StreamingResponse`: پاسخ‌های استریم/چانک‌شده از iterableهای async یا sync، آمادهٔ SSE،
   با لغو مولد هنگام قطع کلاینت و پاک‌سازی وابستگی‌ها پس از پایان استریم
+- `Form`، `File`، `UploadFile`، `Cookie`: تجزیهٔ urlencoded و multipart، اعتبارسنجی
+  Pydantic برای فیلدهای فرم، آپلود درون‌حافظه‌ای با حالت‌های تک/چند/اختیاری/بایت خام و
+  مستندسازی خودکار فرم، multipart و کوکی در OpenAPI
 
 ### v0.2.0 — انتشار روی PyPI
 

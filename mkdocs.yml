@@ -63,6 +63,7 @@ nav:
   - Guide:
       - Routing: guide/routing.md
       - Parameters & validation: guide/parameters.md
+      - Forms, files & cookies: guide/forms-files.md
       - Dependencies: guide/dependencies.md
       - Request & response: guide/request-response.md
       - Streaming & SSE: guide/streaming.md
@@ -122,6 +123,7 @@ plugins:
             Guide: راهنما
             Routing: مسیریابی
             "Parameters & validation": پارامترها و اعتبارسنجی
+            "Forms, files & cookies": فرم‌ها، فایل‌ها و کوکی‌ها
             Dependencies: وابستگی‌ها
             "Request & response": درخواست و پاسخ
             "Streaming & SSE": استریم و SSE

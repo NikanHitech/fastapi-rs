@@ -68,6 +68,7 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - `FastAPI`, `APIRouter` (`prefix`, `tags`, `dependencies`), `include_router`
 - `@app.get/post/put/delete/patch/head/options/trace`, `add_api_route`, `api_route`
 - Path / query / header / body parameters — both `Annotated[T, Query(...)]` and default-marker styles
+- `Form`, `File`, `UploadFile` (single/multiple/optional files, `bytes` file params) and `Cookie` parameters
 - Pydantic v2 models, constraints (`gt`, `min_length`, `pattern`, …), `Body(embed=True)`, multiple body params
 - `Depends` (sync, async, sync/async generators with teardown, per-request caching, `use_cache=False`)
 - FastAPI-style 422 validation errors and `HTTPException`
@@ -86,7 +87,7 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - [x] Multi-worker mode (pre-fork shared listener)
 - [x] WebSockets
 - [x] Streaming responses / SSE
-- [ ] File uploads (`Form`, `File`), `UploadFile`
+- [x] File uploads (`Form`, `File`), `UploadFile`
 - [ ] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)

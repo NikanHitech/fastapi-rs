@@ -9,6 +9,13 @@
   disconnects close the Python generator, and `yield` dependency teardown runs after the
   stream finishes. Tests cover incremental delivery, sync iterables, SSE headers and
   middleware.
+- File uploads and forms: `Form(...)`, `File(...)`, `UploadFile` and `Cookie(...)`.
+  `application/x-www-form-urlencoded` and `multipart/form-data` bodies are parsed, form
+  fields are validated by Pydantic (including lists and scalars), `UploadFile` supports
+  single/multiple/optional files and `bytes` file parameters, cookies are read via
+  `Cookie(...)`, and OpenAPI documents form/multipart request bodies (binary format) and
+  cookie parameters. Tests cover URL-encoded forms, multipart uploads, multiple files,
+  optional uploads, cookies and OpenAPI output.
 
 ## [0.2.0] - 2026-12-25
 

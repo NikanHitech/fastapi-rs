@@ -6,6 +6,8 @@
 - [x] `@app.get/post/put/delete/patch/head/options/trace`, `add_api_route`, `api_route`
 - [x] Path / query / header / body parameters — both `Annotated[T, Query(...)]` and
       default-marker styles
+- [x] `Form`, `File`, `UploadFile` (single/multiple/optional files, `bytes` file params)
+      and `Cookie` parameters
 - [x] Pydantic v2 models, constraints (`gt`, `min_length`, `pattern`, …),
       `Body(embed=True)`, multiple body params
 - [x] `Depends` (sync, async, sync/async generators with teardown, per-request caching,
@@ -30,7 +32,7 @@
 - [x] Multi-worker mode (pre-fork shared listener)
 - [x] WebSockets
 - [x] Streaming responses / SSE
-- [ ] File uploads (`Form`, `File`), `UploadFile`
+- [x] File uploads (`Form`, `File`), `UploadFile`
 - [ ] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
@@ -41,6 +43,9 @@
 
 - `StreamingResponse`: chunked/streamed responses from async or sync iterables, SSE-ready,
   with client-disconnect cancellation and dependency teardown after the stream ends
+- `Form`, `File`, `UploadFile`, `Cookie`: urlencoded and multipart parsing, Pydantic
+  validation of form fields, in-memory uploads with single/multiple/optional/bytes
+  variants, and OpenAPI form/multipart/cookie documentation
 
 ### v0.2.0 — PyPI release
 

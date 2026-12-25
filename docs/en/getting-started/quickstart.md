@@ -109,6 +109,7 @@ plain `def` handlers are offloaded to a thread pool.
 
 - [Routing](../guide/routing.md) — routers, route options and path converters
 - [Parameters & validation](../guide/parameters.md) — `Query`, `Path`, `Header`, `Body` and errors
+- [Forms, files & cookies](../guide/forms-files.md) — `Form`, `File`, `UploadFile`, `Cookie`
 - [Dependencies](../guide/dependencies.md) — `Depends`, caching and generator teardown
 - [Streaming & SSE](../guide/streaming.md) — `StreamingResponse` and Server-Sent Events
 - [WebSockets](../guide/websockets.md) — `@app.websocket(path)`

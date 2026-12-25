@@ -23,9 +23,20 @@ from pydantic_core import PydanticUndefined, from_json, to_json
 import sys
 
 from .exceptions import HTTPException
-from .params import BodySpec, DependsSpec, HeaderSpec, PathSpec, QuerySpec, _Spec
+from .params import (
+    BodySpec,
+    CookieSpec,
+    DependsSpec,
+    FileSpec,
+    FormSpec,
+    HeaderSpec,
+    PathSpec,
+    QuerySpec,
+    _Spec,
+)
 from .requests import Request
 from .responses import _JSON_HEADERS, Response, StreamingResponse, _json_fallback, dumps_json
+from .uploads import FilePart, UploadFile, create_upload_file, parse_form_data
 from .websockets import WebSocket, WebSocketDisconnect
 
 _MISSING = object()
@@ -136,6 +147,7 @@ class ValueParam:
         "default",
         "is_list",
         "kind",
+        "file_mode",
     )
 
     def __init__(
@@ -143,11 +155,12 @@ class ValueParam:
         name: str,
         lookup: str,
         schema_name: str,
-        adapter: TypeAdapter,
+        adapter: Any,
         required: bool,
         default: Any,
         is_list: bool,
         kind: str,
+        file_mode: str = "",
     ) -> None:
         self.name = name
         self.lookup = lookup
@@ -157,6 +170,7 @@ class ValueParam:
         self.default = default
         self.is_list = is_list
         self.kind = kind
+        self.file_mode = file_mode
 
 
 class CompiledCallable:
@@ -167,6 +181,9 @@ class CompiledCallable:
         "path_params",
         "query_params",
         "header_params",
+        "cookie_params",
+        "form_params",
+        "file_params",
         "body_params",
         "body_embed",
         "dep_params",
@@ -181,6 +198,9 @@ class CompiledCallable:
         self.path_params: list[ValueParam] = []
         self.query_params: list[ValueParam] = []
         self.header_params: list[ValueParam] = []
+        self.cookie_params: list[ValueParam] = []
+        self.form_params: list[ValueParam] = []
+        self.file_params: list[ValueParam] = []
         self.body_params: list[ValueParam] = []
         self.body_embed = False
         self.dep_params: list[tuple[str | None, DependsSpec, "CompiledCallable"]] = []
@@ -226,8 +246,65 @@ class CompiledCallable:
                         kwargs[p.name] = p.default
                     continue
                 _validate(p, raw, kwargs, errors, ("header", p.lookup))
+        if self.cookie_params:
+            cookies = ctx.cookie_map()
+            for p in self.cookie_params:
+                raw = cookies.get(p.lookup)
+                if raw is None:
+                    if p.required:
+                        errors.append(
+                            {"type": "missing", "loc": ("cookie", p.lookup), "msg": "Field required", "input": None}
+                        )
+                    else:
+                        kwargs[p.name] = p.default
+                    continue
+                _validate(p, raw, kwargs, errors, ("cookie", p.lookup))
+        if self.form_params or self.file_params:
+            self._extract_form(ctx, kwargs, errors)
         if self.body_params:
             self._extract_body(ctx, kwargs, errors)
+
+    def _extract_form(self, ctx: "_RequestContext", kwargs: dict[str, Any], errors: list[dict[str, Any]]) -> None:
+        fm = ctx.form_map()
+        for p in self.form_params:
+            vals = [v for v in fm.get(p.lookup, ()) if not isinstance(v, FilePart)]
+            if not vals:
+                if p.required:
+                    errors.append(
+                        {"type": "missing", "loc": ("body", p.lookup), "msg": "Field required", "input": None}
+                    )
+                else:
+                    kwargs[p.name] = p.default
+                continue
+            raw = vals if p.is_list else vals[-1]
+            _validate(p, raw, kwargs, errors, ("body", p.lookup))
+
+        for p in self.file_params:
+            vals = [v for v in fm.get(p.lookup, ()) if isinstance(v, FilePart)]
+            if not vals:
+                if p.required:
+                    errors.append(
+                        {"type": "missing", "loc": ("body", p.lookup), "msg": "Field required", "input": None}
+                    )
+                else:
+                    kwargs[p.name] = p.default
+                continue
+
+            def convert(part: FilePart) -> Any:
+                if p.file_mode == "upload":
+                    return ctx.make_upload(part)
+                if p.file_mode == "bytes":
+                    return part.data
+                return part.data.decode("utf-8", "replace")
+
+            if p.is_list:
+                raw: Any = [convert(v) for v in vals]
+            else:
+                raw = convert(vals[-1])
+            if p.adapter is None:
+                kwargs[p.name] = raw
+            else:
+                _validate(p, raw, kwargs, errors, ("body", p.lookup))
 
     def _extract_body(self, ctx: "_RequestContext", kwargs: dict[str, Any], errors: list[dict[str, Any]]) -> None:
         raw_bytes = ctx.body_bytes()
@@ -323,6 +400,8 @@ class _RequestContext:
         "_headers",
         "_body",
         "_json",
+        "_form",
+        "uploads",
         "dep_cache",
         "cleanups",
         "websocket",
@@ -338,6 +417,8 @@ class _RequestContext:
         self._headers: Any = _MISSING
         self._body: Any = _MISSING
         self._json: Any = _MISSING
+        self._form: Any = _MISSING
+        self.uploads: list[UploadFile] = []
         self.dep_cache: dict[Any, Any] = {}
         self.cleanups: list[tuple[str, Any]] = []
 
@@ -401,6 +482,26 @@ class _RequestContext:
             self._json = j
         return j
 
+    def cookie_map(self) -> dict[str, str]:
+        return self.get_request().cookies
+
+    def form_map(self) -> dict[str, list[Any]]:
+        fm = self._form
+        if fm is _MISSING:
+            content_type = self.get_request().headers.get("content-type")
+            try:
+                fm = parse_form_data(content_type, self.body_bytes())
+            except Exception:
+                traceback.print_exc()
+                fm = {}
+            self._form = fm
+        return fm
+
+    def make_upload(self, part: FilePart) -> UploadFile:
+        uf = create_upload_file(part)
+        self.uploads.append(uf)
+        return uf
+
     async def close(self) -> None:
         cleanups = self.cleanups
         while cleanups:
@@ -423,6 +524,12 @@ class _RequestContext:
                         gen.close()
             except Exception:
                 traceback.print_exc()
+        for uf in self.uploads:
+            try:
+                await uf.close()
+            except Exception:
+                pass
+        self.uploads.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +539,32 @@ class _RequestContext:
 
 def _is_request_class(ann: Any) -> bool:
     return isinstance(ann, type) and issubclass(ann, Request)
+
+
+def _unwrap_optional(ann: Any) -> Any:
+    if get_origin(ann) in _UNION_TYPES:
+        args = [a for a in get_args(ann) if a is not type(None)]
+        if len(args) == 1:
+            return args[0]
+    return ann
+
+
+def _file_mode(annotation: Any) -> str:
+    base = _unwrap_optional(annotation)
+    origin = get_origin(base)
+    if origin in (list, set, frozenset, tuple, typing.Sequence):
+        args = get_args(base)
+        inner = _unwrap_optional(args[0]) if args else UploadFile
+        if inner is bytes:
+            return "bytes"
+        if inner is str:
+            return "str"
+        return "upload"
+    if base is bytes:
+        return "bytes"
+    if base is str:
+        return "str"
+    return "upload"
 
 
 def compile_callable(
@@ -511,6 +644,12 @@ def compile_callable(
             kind = "header"
         elif isinstance(spec, BodySpec):
             kind = "body"
+        elif isinstance(spec, CookieSpec):
+            kind = "cookie"
+        elif isinstance(spec, FileSpec):
+            kind = "file"
+        elif isinstance(spec, FormSpec):
+            kind = "form"
         elif spec is None:
             if pname in path_placeholders:
                 kind = "path"
@@ -521,9 +660,9 @@ def compile_callable(
         else:
             kind = "query"
 
-        if kind == "body" and websocket:
+        if kind in ("body", "form", "file") and websocket:
             raise TypeError(
-                f"WebSocket endpoint '{cf.name}' cannot have body parameter '{pname}'"
+                f"WebSocket endpoint '{cf.name}' cannot have body/form parameter '{pname}'"
             )
 
         # body params are always required unless a default/None was provided
@@ -540,8 +679,14 @@ def compile_callable(
             metadata.append(field_info_user)
         if isinstance(spec, _Spec) and spec.field_kwargs:
             metadata.append(Field(**spec.field_kwargs))
-        ann = Annotated[annotation, *metadata] if metadata else annotation
-        adapter = TypeAdapter(ann)
+        file_mode = ""
+        if kind == "file":
+            file_mode = _file_mode(annotation)
+        if kind == "file" and file_mode == "upload":
+            adapter = None
+        else:
+            ann = Annotated[annotation, *metadata] if metadata else annotation
+            adapter = TypeAdapter(ann)
 
         # Names
         if isinstance(spec, _Spec) and spec.alias:
@@ -570,6 +715,7 @@ def compile_callable(
             default=default,
             is_list=_is_sequence_ann(annotation),
             kind=kind,
+            file_mode=file_mode,
         )
         if kind == "path":
             cf.path_params.append(vp)
@@ -577,8 +723,17 @@ def compile_callable(
             cf.query_params.append(vp)
         elif kind == "header":
             cf.header_params.append(vp)
+        elif kind == "cookie":
+            cf.cookie_params.append(vp)
+        elif kind == "form":
+            cf.form_params.append(vp)
+        elif kind == "file":
+            cf.file_params.append(vp)
         else:
             cf.body_params.append(vp)
+
+    if cf.body_params and (cf.form_params or cf.file_params):
+        raise TypeError(f"endpoint '{cf.name}' cannot mix JSON body and Form/File parameters")
 
     if cf.body_params:
         if len(cf.body_params) > 1:
@@ -823,7 +978,13 @@ class CompiledWsRoute:
 
 def parameter_metas(cf: CompiledCallable) -> list[dict[str, Any]]:
     metas: list[dict[str, Any]] = []
-    for group, kind in ((cf.path_params, "path"), (cf.query_params, "query"), (cf.header_params, "header")):
+    groups = (
+        (cf.path_params, "path"),
+        (cf.query_params, "query"),
+        (cf.header_params, "header"),
+        (cf.cookie_params, "cookie"),
+    )
+    for group, kind in groups:
         for p in group:
             schema = p.adapter.json_schema()
             if not p.required and p.default is not None and isinstance(p.default, (str, int, float, bool)):
@@ -840,6 +1001,44 @@ def parameter_metas(cf: CompiledCallable) -> list[dict[str, Any]]:
 
 
 def body_meta(cf: CompiledCallable) -> dict[str, Any] | None:
+    if cf.form_params or cf.file_params:
+        props: dict[str, Any] = {}
+        req_keys: list[str] = []
+        for p in cf.form_params:
+            schema = p.adapter.json_schema() if p.adapter is not None else {"type": "string"}
+            if not p.required and p.default is not None and isinstance(p.default, (str, int, float, bool)):
+                schema = {**schema, "default": p.default}
+            props[p.lookup] = schema
+            if p.required:
+                req_keys.append(p.lookup)
+        for p in cf.file_params:
+            item_schema: dict[str, Any] = {"type": "string", "format": "binary"}
+            if p.adapter is not None:
+                schema = p.adapter.json_schema()
+                if isinstance(schema, dict):
+                    if schema.get("type") == "string":
+                        item_schema = {**schema, "format": "binary"}
+                    else:
+                        item_schema = schema
+            props[p.lookup] = (
+                {"type": "array", "items": item_schema} if p.is_list else item_schema
+            )
+            if p.required:
+                req_keys.append(p.lookup)
+        schema = {"type": "object", "properties": props}
+        if req_keys:
+            schema["required"] = req_keys
+        content_type = (
+            "multipart/form-data"
+            if cf.file_params
+            else "application/x-www-form-urlencoded"
+        )
+        return {
+            "schema": schema,
+            "required": any(p.required for p in cf.form_params)
+            or any(p.required for p in cf.file_params),
+            "content_type": content_type,
+        }
     if not cf.body_params:
         return None
     if cf.body_embed:

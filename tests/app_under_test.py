@@ -9,8 +9,11 @@ from fastapi_rs import (
     APIRouter,
     BaseModel,
     Body,
+    Cookie,
     Depends,
     FastAPI,
+    File,
+    Form,
     Header,
     HTTPException,
     JSONResponse,
@@ -21,6 +24,7 @@ from fastapi_rs import (
     Request,
     Response,
     StreamingResponse,
+    UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -348,3 +352,53 @@ async def stream_sse():
         media_type="text/event-stream",
         headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
     )
+
+
+# --- Form / File / Cookie routes -----------------------------------------
+
+
+@app.post("/form")
+async def form_route(username: Annotated[str, Form()], age: Annotated[int, Form()] = 0):
+    return {"username": username, "age": age}
+
+
+@app.post("/form-default")
+async def form_default(name: str = Form(...), note: str = Form("none")):
+    return {"name": name, "note": note}
+
+
+@app.post("/upload")
+async def upload(file: UploadFile = File(...), note: str = Form("")):
+    content = await file.read()
+    return {
+        "filename": file.filename,
+        "content_type": file.content_type,
+        "size": file.size,
+        "note": note,
+        "content": content.decode(),
+    }
+
+
+@app.post("/upload-bytes")
+async def upload_bytes(data: Annotated[bytes, File()]):
+    return {"size": len(data), "data": data.decode()}
+
+
+@app.post("/upload-many")
+async def upload_many(files: list[UploadFile] = File(...)):
+    out = []
+    for f in files:
+        out.append({"filename": f.filename, "content": (await f.read()).decode()})
+    return {"files": out}
+
+
+@app.post("/upload-optional")
+async def upload_optional(file: UploadFile | None = File(None)):
+    if file is None:
+        return {"file": None}
+    return {"filename": file.filename, "content": (await file.read()).decode()}
+
+
+@app.get("/cookie")
+async def cookie_route(session: Annotated[str | None, Cookie()] = None):
+    return {"session": session}

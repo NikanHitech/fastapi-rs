@@ -40,6 +40,18 @@ class HeaderSpec(_Spec):
     kind = "header"
 
 
+class CookieSpec(_Spec):
+    kind = "cookie"
+
+
+class FormSpec(_Spec):
+    kind = "form"
+
+
+class FileSpec(_Spec):
+    kind = "file"
+
+
 class DependsSpec:
     __slots__ = ("dependency", "use_cache")
 
@@ -62,6 +74,18 @@ def Body(default: Any = ..., *, alias: str | None = None, embed: bool = False, *
 
 def Header(default: Any = ..., *, alias: str | None = None, convert_underscores: bool = True, **kwargs: Any) -> Any:
     return HeaderSpec(default, alias=alias, convert_underscores=convert_underscores, **kwargs)
+
+
+def Cookie(default: Any = ..., *, alias: str | None = None, **kwargs: Any) -> Any:
+    return CookieSpec(default, alias=alias, **kwargs)
+
+
+def Form(default: Any = ..., *, alias: str | None = None, **kwargs: Any) -> Any:
+    return FormSpec(default, alias=alias, **kwargs)
+
+
+def File(default: Any = ..., *, alias: str | None = None, **kwargs: Any) -> Any:
+    return FileSpec(default, alias=alias, **kwargs)
 
 
 def Depends(dependency: Any = None, *, use_cache: bool = True) -> Any:

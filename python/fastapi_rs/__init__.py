@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from . import _core, status
 from .applications import FastAPI
 from .exceptions import HTTPException, RequestValidationError, WebSocketException
-from .params import Body, Depends, Header, Path, Query
+from .params import Body, Cookie, Depends, File, Form, Header, Path, Query
 from .requests import Request
 from .responses import (
     HTMLResponse,
@@ -17,6 +17,7 @@ from .responses import (
     StreamingResponse,
 )
 from .routing import APIRouter
+from .uploads import UploadFile
 from .websockets import WebSocket, WebSocketDisconnect
 
 __version__ = _core.__version__
@@ -41,6 +42,10 @@ __all__ = [
     "Path",
     "Body",
     "Header",
+    "Cookie",
+    "Form",
+    "File",
+    "UploadFile",
     "BaseModel",
     "Field",
     "status",

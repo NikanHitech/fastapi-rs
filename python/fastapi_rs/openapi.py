@@ -111,9 +111,14 @@ def build_openapi_schema(app: Any) -> dict[str, Any]:
         if params:
             op["parameters"] = params
         if plan.body_meta:
+            content_type_key = plan.body_meta.get("content_type", "application/json")
             op["requestBody"] = {
                 "required": bool(plan.body_meta["required"]),
-                "content": {"application/json": {"schema": _model_schema(plan.body_meta["schema"], components)}},
+                "content": {
+                    content_type_key: {
+                        "schema": _model_schema(plan.body_meta["schema"], components)
+                    }
+                },
             }
         resp_schema = _model_schema(plan.response_schema, components) if plan.response_schema else {}
         responses: dict[str, Any] = {
