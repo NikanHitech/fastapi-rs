@@ -13,7 +13,7 @@ use axum::response::Response as AxumResponse;
 use axum::routing::{MethodFilter, MethodRouter};
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
-use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyModule};
 use tokio::runtime::Runtime;
@@ -106,10 +106,15 @@ impl NativeRequest {
 // Response crossing back from Python to Rust
 // ---------------------------------------------------------------------------
 
+enum RawBody {
+    Full(Vec<u8>),
+    Stream(mpsc::UnboundedReceiver<Bytes>),
+}
+
 struct RawResponse {
     status: u16,
     headers: Vec<(Vec<u8>, Vec<u8>)>,
-    body: Vec<u8>,
+    body: RawBody,
 }
 
 impl RawResponse {
@@ -117,9 +122,80 @@ impl RawResponse {
         RawResponse {
             status: 500,
             headers: vec![(b"content-type".to_vec(), b"application/json".to_vec())],
-            body: INTERNAL_ERROR_BODY.to_vec(),
+            body: RawBody::Full(INTERNAL_ERROR_BODY.to_vec()),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Streaming response bridge: Python generator -> tokio channel -> axum Body
+// ---------------------------------------------------------------------------
+
+#[pyclass(module = "fastapi_rs._core")]
+struct StreamWriter {
+    tx: Mutex<Option<mpsc::UnboundedSender<Bytes>>>,
+}
+
+#[pymethods]
+impl StreamWriter {
+    /// Send one chunk. Raises RuntimeError once the client has disconnected.
+    fn send(&self, data: &Bound<'_, PyAny>) -> PyResult<()> {
+        let bytes = bytes_like(data).map_err(PyValueError::new_err)?;
+        let mut guard = self
+            .tx
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("stream lock poisoned"))?;
+        let Some(tx) = guard.as_ref() else {
+            return Err(PyRuntimeError::new_err("stream closed"));
+        };
+        if tx.send(Bytes::from(bytes)).is_err() {
+            guard.take();
+            return Err(PyRuntimeError::new_err("stream closed"));
+        }
+        Ok(())
+    }
+
+    /// End the HTTP response body after the chunks sent so far.
+    fn close(&self) {
+        if let Ok(mut guard) = self.tx.lock() {
+            guard.take();
+        }
+    }
+
+    #[getter]
+    fn closed(&self) -> bool {
+        self.tx
+            .lock()
+            .map(|guard| match guard.as_ref() {
+                Some(tx) => tx.is_closed(),
+                None => true,
+            })
+            .unwrap_or(true)
+    }
+}
+
+#[pyclass(module = "fastapi_rs._core")]
+struct StreamHandle {
+    rx: Mutex<Option<mpsc::UnboundedReceiver<Bytes>>>,
+}
+
+#[pyfunction]
+fn stream_channel(py: Python<'_>) -> PyResult<(Py<StreamWriter>, Py<StreamHandle>)> {
+    let (tx, rx) = mpsc::unbounded_channel::<Bytes>();
+    Ok((
+        Py::new(
+            py,
+            StreamWriter {
+                tx: Mutex::new(Some(tx)),
+            },
+        )?,
+        Py::new(
+            py,
+            StreamHandle {
+                rx: Mutex::new(Some(rx)),
+            },
+        )?,
+    ))
 }
 
 fn bytes_like(obj: &Bound<'_, PyAny>) -> Result<Vec<u8>, String> {
@@ -139,7 +215,18 @@ fn parse_response(val: &Bound<'_, PyAny>) -> Result<RawResponse, String> {
         .map_err(|e| format!("invalid status: {e}"))?;
     let headers_obj = val.get_item(1).map_err(|e| format!("invalid headers: {e}"))?;
     let body_obj = val.get_item(2).map_err(|e| format!("invalid body: {e}"))?;
-    let body = bytes_like(&body_obj)?;
+    let body = if let Ok(handle) = body_obj.cast::<StreamHandle>() {
+        let rx = handle
+            .borrow()
+            .rx
+            .lock()
+            .map_err(|_| "stream lock poisoned".to_string())?
+            .take()
+            .ok_or_else(|| "stream handle already consumed".to_string())?;
+        RawBody::Stream(rx)
+    } else {
+        RawBody::Full(bytes_like(&body_obj)?)
+    };
     let mut headers = Vec::new();
     for item in headers_obj
         .try_iter()
@@ -572,7 +659,18 @@ fn build_response(raw: RawResponse) -> AxumResponse {
             headers.append(name, value);
         }
     }
-    let mut resp = AxumResponse::new(Body::from(raw.body));
+    let body = match raw.body {
+        RawBody::Full(bytes) => Body::from(bytes),
+        RawBody::Stream(rx) => {
+            let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+                rx.recv()
+                    .await
+                    .map(|chunk| (Ok::<Bytes, std::convert::Infallible>(chunk), rx))
+            });
+            Body::from_stream(stream)
+        }
+    };
+    let mut resp = AxumResponse::new(body);
     *resp.status_mut() = status;
     *resp.headers_mut() = headers;
     resp
@@ -592,7 +690,7 @@ async fn handle_request(
             return build_response(RawResponse {
                 status: 413,
                 headers: vec![(b"content-type".to_vec(), b"application/json".to_vec())],
-                body: b"{\"detail\":\"Request Entity Too Large\"}".to_vec(),
+                body: RawBody::Full(b"{\"detail\":\"Request Entity Too Large\"}".to_vec()),
             })
         }
     };
@@ -982,7 +1080,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<BoundListener>()?;
     m.add_class::<NativeWebSocket>()?;
     m.add_class::<WsDoneCallback>()?;
+    m.add_class::<StreamWriter>()?;
+    m.add_class::<StreamHandle>()?;
     m.add_function(wrap_pyfunction!(start_server, m)?)?;
+    m.add_function(wrap_pyfunction!(stream_channel, m)?)?;
     m.add_function(wrap_pyfunction!(bind_socket, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

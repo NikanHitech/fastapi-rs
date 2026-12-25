@@ -14,6 +14,7 @@ from .responses import (
     PlainTextResponse,
     RedirectResponse,
     Response,
+    StreamingResponse,
 )
 from .routing import APIRouter
 from .websockets import WebSocket, WebSocketDisconnect
@@ -31,6 +32,7 @@ __all__ = [
     "PlainTextResponse",
     "HTMLResponse",
     "RedirectResponse",
+    "StreamingResponse",
     "HTTPException",
     "RequestValidationError",
     "WebSocketException",

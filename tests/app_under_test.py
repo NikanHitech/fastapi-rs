@@ -1,6 +1,7 @@
 """Application used by the test-suite (kept at module level so type hints resolve)."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -19,6 +20,7 @@ from fastapi_rs import (
     RedirectResponse,
     Request,
     Response,
+    StreamingResponse,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -304,3 +306,45 @@ async def ws_router_ping(websocket: WebSocket):
 
 
 app.include_router(ws_router)
+
+
+# --- Streaming routes ----------------------------------------------------
+
+stream_events: list[str] = []
+
+
+async def stream_dep():
+    stream_events.append("open")
+    yield "dep"
+    stream_events.append("close")
+
+
+@app.get("/stream")
+async def stream_route(s: str = Depends(stream_dep)):
+    async def gen():
+        for i in range(3):
+            stream_events.append(f"chunk-{i}")
+            yield f"chunk-{i}\n"
+            await asyncio.sleep(0.03)
+        stream_events.append("done")
+
+    return StreamingResponse(gen(), media_type="text/plain")
+
+
+@app.get("/stream-sync")
+async def stream_sync():
+    return StreamingResponse(iter([b"a", "b", b"c"]), media_type="application/octet-stream")
+
+
+@app.get("/stream-sse")
+async def stream_sse():
+    async def gen():
+        for i in range(3):
+            yield f"data: {i}\n\n"
+            await asyncio.sleep(0.01)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+    )

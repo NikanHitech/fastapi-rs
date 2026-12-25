@@ -25,7 +25,7 @@ import sys
 from .exceptions import HTTPException
 from .params import BodySpec, DependsSpec, HeaderSpec, PathSpec, QuerySpec, _Spec
 from .requests import Request
-from .responses import _JSON_HEADERS, Response, _json_fallback, dumps_json
+from .responses import _JSON_HEADERS, Response, StreamingResponse, _json_fallback, dumps_json
 from .websockets import WebSocket, WebSocketDisconnect
 
 _MISSING = object()
@@ -744,12 +744,18 @@ class CompiledRoute:
     async def invoke(self, native: Any, executor: Any) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
         ctx = _RequestContext(native, executor)
         errors: list[dict[str, Any]] = []
+        deferred_cleanup = False
         try:
             result = await resolve_callable(self.func, ctx, errors)
             if errors:
                 body = to_json({"detail": errors}, fallback=_json_fallback)
                 return (422, _JSON_HEADERS, body)
             if isinstance(result, Response):
+                if isinstance(result, StreamingResponse):
+                    result._defer_cleanup(ctx.close)
+                    raw = result.raw()
+                    deferred_cleanup = True
+                    return raw
                 return result.raw()
             if self.response_adapter is not None:
                 body = self.response_adapter.dump_json(result)
@@ -766,7 +772,8 @@ class CompiledRoute:
             body = to_json({"detail": exc.detail}, fallback=_json_fallback)
             return (exc.status_code, headers, body)
         finally:
-            await ctx.close()
+            if not deferred_cleanup:
+                await ctx.close()
 
 
 class CompiledWsRoute:

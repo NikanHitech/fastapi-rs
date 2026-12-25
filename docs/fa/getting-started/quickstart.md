@@ -110,4 +110,5 @@ async def async_handler():
 - [مسیریابی](../guide/routing.md) — روترها، گزینه‌های مسیر و مبدل‌های مسیر
 - [پارامترها و اعتبارسنجی](../guide/parameters.md) — `Query`، `Path`، `Header`، `Body` و خطاها
 - [وابستگی‌ها](../guide/dependencies.md) — `Depends`، کش کردن و پاک‌سازی مولدها
+- [استریم و SSE](../guide/streaming.md) — `StreamingResponse` و Server-Sent Events
 - [WebSocketها](../guide/websockets.md) — `@app.websocket(path)`

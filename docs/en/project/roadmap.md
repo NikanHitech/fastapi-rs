@@ -12,7 +12,7 @@
       `use_cache=False`)
 - [x] FastAPI-style `422` validation errors and `HTTPException`
 - [x] `Response`, `JSONResponse`, `PlainTextResponse`, `HTMLResponse`,
-      `RedirectResponse`, `status`
+      `RedirectResponse`, `StreamingResponse`, `status`
 - [x] `Request` with headers, query params (`getlist`), cookies, client, URL, body/json,
       state
 - [x] `@app.middleware("http")`
@@ -29,13 +29,18 @@
 
 - [x] Multi-worker mode (pre-fork shared listener)
 - [x] WebSockets
-- [ ] Streaming responses / SSE
+- [x] Streaming responses / SSE
 - [ ] File uploads (`Form`, `File`), `UploadFile`
 - [ ] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
 
 ## Releases
+
+### Unreleased
+
+- `StreamingResponse`: chunked/streamed responses from async or sync iterables, SSE-ready,
+  with client-disconnect cancellation and dependency teardown after the stream ends
 
 ### v0.2.0 — PyPI release
 

@@ -65,6 +65,7 @@ nav:
       - Parameters & validation: guide/parameters.md
       - Dependencies: guide/dependencies.md
       - Request & response: guide/request-response.md
+      - Streaming & SSE: guide/streaming.md
       - Middleware & lifespan: guide/middleware-lifespan.md
       - WebSockets: guide/websockets.md
       - Multi-worker mode: guide/workers.md
@@ -123,6 +124,7 @@ plugins:
             "Parameters & validation": پارامترها و اعتبارسنجی
             Dependencies: وابستگی‌ها
             "Request & response": درخواست و پاسخ
+            "Streaming & SSE": استریم و SSE
             "Middleware & lifespan": میان‌افزار و چرخهٔ عمر
             WebSockets: وب‌سوکت‌ها
             "Multi-worker mode": حالت چندکارگری

@@ -12,7 +12,7 @@
       `use_cache=False`)
 - [x] خطاهای اعتبارسنجی `422` به سبک FastAPI و `HTTPException`
 - [x] `Response`، `JSONResponse`، `PlainTextResponse`، `HTMLResponse`،
-      `RedirectResponse`، `status`
+      `RedirectResponse`، `StreamingResponse`، `status`
 - [x] `Request` با هدرها، پارامترهای query (`getlist`)، کوکی‌ها، client، URL،
       body/json و state
 - [x] `@app.middleware("http")`
@@ -30,13 +30,18 @@
 
 - [x] حالت چندکارگری (listener مشترک pre-fork)
 - [x] WebSocketها
-- [ ] پاسخ‌های جریانی (streaming) / SSE
+- [x] پاسخ‌های جریانی (streaming) / SSE
 - [ ] آپلود فایل (`Form`، `File`)، `UploadFile`
 - [ ] `exception_handler` سفارشی، `BackgroundTasks`
 - [ ] فایل‌های استاتیک، TLS (rustls)
 - [ ] بهینه‌سازی‌های بیشتر مسیر داغ و مجموعهٔ تست بار کامل (wrk/oha)
 
 ## نسخه‌ها
+
+### منتشرنشده
+
+- `StreamingResponse`: پاسخ‌های استریم/چانک‌شده از iterableهای async یا sync، آمادهٔ SSE،
+  با لغو مولد هنگام قطع کلاینت و پاک‌سازی وابستگی‌ها پس از پایان استریم
 
 ### v0.2.0 — انتشار روی PyPI
 

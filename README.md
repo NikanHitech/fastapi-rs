@@ -71,7 +71,7 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - Pydantic v2 models, constraints (`gt`, `min_length`, `pattern`, …), `Body(embed=True)`, multiple body params
 - `Depends` (sync, async, sync/async generators with teardown, per-request caching, `use_cache=False`)
 - FastAPI-style 422 validation errors and `HTTPException`
-- `Response`, `JSONResponse`, `PlainTextResponse`, `HTMLResponse`, `RedirectResponse`, `status`
+- `Response`, `JSONResponse`, `PlainTextResponse`, `HTMLResponse`, `RedirectResponse`, `StreamingResponse`, `status`
 - `Request` with headers, query params (`getlist`), cookies, client, URL, body/json, state
 - `@app.middleware("http")`
 - `lifespan` startup/shutdown
@@ -85,7 +85,7 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 
 - [x] Multi-worker mode (pre-fork shared listener)
 - [x] WebSockets
-- [ ] Streaming responses / SSE
+- [x] Streaming responses / SSE
 - [ ] File uploads (`Form`, `File`), `UploadFile`
 - [ ] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
@@ -161,6 +161,35 @@ async def ws_endpoint(websocket: WebSocket, room: str, user: str = "guest"):
 - Query/path/header params and `Depends` are compiled at startup just like HTTP routes; a dependency can also request the `WebSocket` object. Validation failure closes with code `1008`.
 - The handshake is auto-accepted by the Rust core before the Python handler runs; `await websocket.accept()` is kept for FastAPI compatibility (subprotocol negotiation and pre-accept rejection are not yet implemented).
 - Works under multi-worker mode as well.
+
+## Streaming & SSE
+
+`StreamingResponse` sends the body incrementally as your generator yields chunks:
+
+```python
+import asyncio
+from fastapi_rs import FastAPI, StreamingResponse
+
+app = FastAPI()
+
+@app.get("/events")
+async def events():
+    async def gen():
+        for i in range(10):
+            yield f'data: {{"tick": {i}}}\n\n'
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+    )
+```
+
+- `content` can be any async iterable or sync iterable of `str` / `bytes`.
+- Headers are flushed immediately; HTTP/1.1 uses chunked encoding, HTTP/2 uses DATA frames.
+- Client disconnects close the generator; `yield` dependency teardown runs after the stream ends.
+- See the [Streaming & SSE docs](https://nikanhitech.github.io/fastapi-rs/guide/streaming/) for details.
 
 ## Multi-worker mode
 

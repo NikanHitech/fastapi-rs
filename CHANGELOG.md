@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Streaming responses: `StreamingResponse` streams chunks from an async or sync iterable
+  as they are produced (SSE, NDJSON, large downloads). The Rust core bridges a tokio
+  unbounded channel to an axum streaming body; headers are sent immediately, client
+  disconnects close the Python generator, and `yield` dependency teardown runs after the
+  stream finishes. Tests cover incremental delivery, sync iterables, SSE headers and
+  middleware.
+
 ## [0.2.0] - 2026-12-25
 
 First release on PyPI: `pip install fastapi-rs`.

@@ -1,6 +1,8 @@
 """Response classes. Serialization is done with pydantic-core (Rust)."""
 from __future__ import annotations
 
+import asyncio
+import traceback
 from typing import Any
 
 from pydantic import BaseModel
@@ -135,10 +137,98 @@ class RedirectResponse(Response):
         super().__init__(b"", status_code=status_code, headers=hdrs, media_type=media_type)
 
 
+class StreamingResponse(Response):
+    """Stream a response body chunk by chunk from an async or sync iterable.
+
+    Chunks may be ``bytes`` or ``str``. Use it for SSE
+    (``media_type="text/event-stream"``), NDJSON, large downloads, etc.
+    """
+
+    media_type = None
+
+    def __init__(
+        self,
+        content: Any,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        media_type: str | None = None,
+    ) -> None:
+        super().__init__(b"", status_code=status_code, headers=headers, media_type=media_type)
+        self.content = content
+        self._cleanup: Any = None
+
+    def _defer_cleanup(self, cleanup: Any) -> None:
+        self._cleanup = cleanup
+
+    def raw(self) -> tuple[int, list[tuple[bytes, bytes]], Any]:
+        from . import _core
+
+        writer, handle = _core.stream_channel()
+        cleanup = self._cleanup
+        content = self.content
+
+        async def pump() -> None:
+            try:
+                if hasattr(content, "__aiter__"):
+                    ait = content.__aiter__()
+                    try:
+                        while True:
+                            try:
+                                chunk = await ait.__anext__()
+                            except StopAsyncIteration:
+                                break
+                            writer.send(chunk)
+                    finally:
+                        aclose = getattr(ait, "aclose", None)
+                        if aclose is not None:
+                            try:
+                                await aclose()
+                            except Exception:
+                                pass
+                else:
+                    it = iter(content)
+                    try:
+                        while True:
+                            try:
+                                chunk = next(it)
+                            except StopIteration:
+                                break
+                            writer.send(chunk)
+                    finally:
+                        close = getattr(it, "close", None)
+                        if close is not None:
+                            try:
+                                close()
+                            except Exception:
+                                pass
+            except Exception:
+                # Client disconnected (stream closed) or the generator failed.
+                if not writer.closed:
+                    traceback.print_exc()
+            finally:
+                writer.close()
+                if cleanup is not None:
+                    try:
+                        await cleanup()
+                    except Exception:
+                        traceback.print_exc()
+
+        task = asyncio.get_running_loop().create_task(pump())
+        _stream_tasks.add(task)
+        task.add_done_callback(_stream_tasks.discard)
+        status, headers, _ = super().raw()
+        return (status, headers, handle)
+
+
+_stream_tasks: set[asyncio.Task[Any]] = set()
+
+
 def response_from_raw(raw: tuple[int, list[tuple[bytes, bytes]], bytes]) -> Response:
     status, headers, body = raw
     if headers is _JSON_HEADERS:
         return Response(body, status_code=status, media_type="application/json")
+    if not isinstance(body, (bytes, bytearray, memoryview, str)):
+        return _RawStreamingResponse(status, headers, body)
     hdrs: dict[str, str] = {}
     media_type: str | None = None
     for k, v in headers:
@@ -149,3 +239,24 @@ def response_from_raw(raw: tuple[int, list[tuple[bytes, bytes]], bytes]) -> Resp
         else:
             hdrs[ks] = vs
     return Response(body, status_code=status, headers=hdrs, media_type=media_type)
+
+
+class _RawStreamingResponse(Response):
+    """Streaming response proxy used when middleware wraps a handler."""
+
+    def __init__(self, status: int, headers: Any, stream: Any) -> None:
+        hdrs: dict[str, str] = {}
+        media_type: str | None = None
+        for k, v in headers:
+            ks = k.decode("latin-1") if isinstance(k, (bytes, bytearray)) else str(k)
+            vs = v.decode("latin-1") if isinstance(v, (bytes, bytearray)) else str(v)
+            if ks.lower() == "content-type":
+                media_type = vs
+            else:
+                hdrs[ks] = vs
+        super().__init__(b"", status_code=status, headers=hdrs, media_type=media_type)
+        self._stream = stream
+
+    def raw(self) -> tuple[int, list[tuple[bytes, bytes]], Any]:
+        status, headers, _ = super().raw()
+        return (status, headers, self._stream)
