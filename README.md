@@ -91,6 +91,53 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
 
+## Ecosystem
+
+- **[nikan-orm](https://github.com/NikanHitech/nikan-orm)** — async Python ORM with a Rust core
+  (PyO3 + sqlx). Separate package, designed as the database layer for fastapi-rs.
+
+```python
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from pydantic import BaseModel
+from fastapi_rs import Depends, FastAPI
+from nikan_orm import Database, Field, Model
+
+class User(Model):
+    __tablename__ = "users"
+    id: int | None = Field(default=None, primary_key=True, autoincrement=True)
+    name: str
+    email: str = Field(unique=True)
+
+class UserIn(BaseModel):
+    name: str
+    email: str
+
+db = Database("sqlite://app.db")
+
+@asynccontextmanager
+async def lifespan(app):
+    async with db.lifespan(app):
+        await User.create_table(db)
+        yield
+
+app = FastAPI(lifespan=lifespan)
+
+async def get_db():
+    yield db
+
+DB = Annotated[Database, Depends(get_db)]
+
+@app.post("/users", response_model=User)
+async def create_user(payload: UserIn, db: DB):
+    return await User.create(db, **payload.model_dump())
+
+@app.get("/users", response_model=list[User])
+async def list_users(db: DB):
+    return await User.all(db)
+```
+
 ## WebSockets
 
 ```python
