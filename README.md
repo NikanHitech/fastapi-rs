@@ -75,6 +75,7 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - `Response`, `JSONResponse`, `PlainTextResponse`, `HTMLResponse`, `RedirectResponse`, `StreamingResponse`, `status`
 - `Request` with headers, query params (`getlist`), cookies, client, URL, body/json, state
 - `@app.middleware("http")`
+- Custom `@app.exception_handler(...)` (exception classes, `RequestValidationError`, HTTP status codes) and `BackgroundTasks`
 - `lifespan` startup/shutdown
 - Automatic OpenAPI 3.1 schema + Swagger UI + ReDoc
 - Sync endpoints/dependencies executed in a thread pool; async ones on the event loop
@@ -88,7 +89,7 @@ Single `ab -k -n 30000 -c 100`: fastapi-rs ~40,000 vs FastAPI + uvicorn ~9,200 r
 - [x] WebSockets
 - [x] Streaming responses / SSE
 - [x] File uploads (`Form`, `File`), `UploadFile`
-- [ ] Custom `exception_handler`, `BackgroundTasks`
+- [x] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
 

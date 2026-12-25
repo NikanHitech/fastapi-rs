@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from . import _core, status
 from .applications import FastAPI
+from .background import BackgroundTasks
 from .exceptions import HTTPException, RequestValidationError, WebSocketException
 from .params import Body, Cookie, Depends, File, Form, Header, Path, Query
 from .requests import Request
@@ -46,6 +47,7 @@ __all__ = [
     "Form",
     "File",
     "UploadFile",
+    "BackgroundTasks",
     "BaseModel",
     "Field",
     "status",

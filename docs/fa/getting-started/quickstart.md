@@ -112,4 +112,5 @@ async def async_handler():
 - [فرم‌ها، فایل‌ها و کوکی‌ها](../guide/forms-files.md) — `Form`، `File`، `UploadFile`، `Cookie`
 - [وابستگی‌ها](../guide/dependencies.md) — `Depends`، کش کردن و پاک‌سازی مولدها
 - [استریم و SSE](../guide/streaming.md) — `StreamingResponse` و Server-Sent Events
+- [استثناها و تسک‌های پس‌زمینه](../guide/exceptions-background.md) — `exception_handler`، `BackgroundTasks`
 - [WebSocketها](../guide/websockets.md) — `@app.websocket(path)`

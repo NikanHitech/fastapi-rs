@@ -22,7 +22,8 @@ from pydantic_core import PydanticUndefined, from_json, to_json
 
 import sys
 
-from .exceptions import HTTPException
+from .background import BackgroundTasks
+from .exceptions import HTTPException, RequestValidationError
 from .params import (
     BodySpec,
     CookieSpec,
@@ -189,6 +190,7 @@ class CompiledCallable:
         "dep_params",
         "req_param",
         "ws_param",
+        "bg_param",
     )
 
     def __init__(self, func: Any) -> None:
@@ -206,6 +208,7 @@ class CompiledCallable:
         self.dep_params: list[tuple[str | None, DependsSpec, "CompiledCallable"]] = []
         self.req_param: str | None = None
         self.ws_param: str | None = None
+        self.bg_param: str | None = None
 
     # -- extraction ---------------------------------------------------------
     def extract_params(self, ctx: "_RequestContext", kwargs: dict[str, Any], errors: list[dict[str, Any]]) -> None:
@@ -402,6 +405,7 @@ class _RequestContext:
         "_json",
         "_form",
         "uploads",
+        "background_tasks",
         "dep_cache",
         "cleanups",
         "websocket",
@@ -419,6 +423,7 @@ class _RequestContext:
         self._json: Any = _MISSING
         self._form: Any = _MISSING
         self.uploads: list[UploadFile] = []
+        self.background_tasks: BackgroundTasks | None = None
         self.dep_cache: dict[Any, Any] = {}
         self.cleanups: list[tuple[str, Any]] = []
 
@@ -428,6 +433,13 @@ class _RequestContext:
             req = Request(self.native)
             self.request = req
         return req
+
+    def get_background_tasks(self) -> BackgroundTasks:
+        bt = self.background_tasks
+        if bt is None:
+            bt = BackgroundTasks()
+            self.background_tasks = bt
+        return bt
 
     def get_websocket(self) -> WebSocket:
         ws = self.websocket
@@ -531,6 +543,34 @@ class _RequestContext:
                 pass
         self.uploads.clear()
 
+    async def finalize(self) -> None:
+        bt = self.background_tasks
+        if bt is not None and bt.tasks:
+            await bt.run(self.executor)
+        await self.close()
+
+    def spawn_finalize(self) -> None:
+        task = asyncio.get_running_loop().create_task(self.finalize())
+        _finalizer_tasks.add(task)
+        task.add_done_callback(_finalizer_tasks.discard)
+
+
+_finalizer_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _find_exception_handler(handlers: dict[Any, Any] | None, exc: Exception) -> Any:
+    if not handlers:
+        return None
+    for cls in type(exc).__mro__:
+        handler = handlers.get(cls)
+        if handler is not None:
+            return handler
+    if isinstance(exc, HTTPException):
+        handler = handlers.get(exc.status_code)
+        if handler is not None:
+            return handler
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Compilation
@@ -539,6 +579,10 @@ class _RequestContext:
 
 def _is_request_class(ann: Any) -> bool:
     return isinstance(ann, type) and issubclass(ann, Request)
+
+
+def _is_background_tasks_class(ann: Any) -> bool:
+    return isinstance(ann, type) and issubclass(ann, BackgroundTasks)
 
 
 def _unwrap_optional(ann: Any) -> Any:
@@ -625,6 +669,14 @@ def compile_callable(
 
         if isinstance(annotation, type) and issubclass(annotation, WebSocket):
             cf.ws_param = pname
+            continue
+
+        if _is_background_tasks_class(annotation):
+            if websocket:
+                raise TypeError(
+                    f"WebSocket endpoint '{cf.name}' cannot use BackgroundTasks"
+                )
+            cf.bg_param = pname
             continue
 
         if assigned_default is not _EMPTY:
@@ -800,6 +852,8 @@ async def resolve_callable(cf: CompiledCallable, ctx: _RequestContext, errors: l
         kwargs[cf.req_param] = ctx.get_request()
     if cf.ws_param is not None:
         kwargs[cf.ws_param] = ctx.get_websocket()
+    if cf.bg_param is not None:
+        kwargs[cf.bg_param] = ctx.get_background_tasks()
     return await _invoke_func(cf, ctx, kwargs)
 
 
@@ -896,28 +950,67 @@ class CompiledRoute:
         self.body_meta = body_meta
         self.response_schema = response_schema
 
-    async def invoke(self, native: Any, executor: Any) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
+    async def invoke(
+        self,
+        native: Any,
+        executor: Any,
+        exception_handlers: dict[Any, Any] | None = None,
+    ) -> tuple[int, list[tuple[bytes, bytes]], Any]:
         ctx = _RequestContext(native, executor)
         errors: list[dict[str, Any]] = []
         deferred_cleanup = False
+        success = False
         try:
             result = await resolve_callable(self.func, ctx, errors)
             if errors:
-                body = to_json({"detail": errors}, fallback=_json_fallback)
-                return (422, _JSON_HEADERS, body)
+                raise RequestValidationError(errors)
             if isinstance(result, Response):
                 if isinstance(result, StreamingResponse):
-                    result._defer_cleanup(ctx.close)
+                    result._defer_cleanup(ctx.finalize)
                     raw = result.raw()
                     deferred_cleanup = True
+                    success = True
                     return raw
+                success = True
                 return result.raw()
             if self.response_adapter is not None:
                 body = self.response_adapter.dump_json(result)
             else:
                 body = dumps_json(result)
+            success = True
             return (self.status_code, _JSON_HEADERS, body)
-        except HTTPException as exc:
+        except Exception as exc:
+            raw = await self._handle_exception(ctx, exc, exception_handlers)
+            if raw is not None:
+                return raw
+            raise
+        finally:
+            if not deferred_cleanup:
+                if success and ctx.background_tasks is not None and ctx.background_tasks.tasks:
+                    ctx.spawn_finalize()
+                else:
+                    await ctx.close()
+
+    async def _handle_exception(
+        self,
+        ctx: _RequestContext,
+        exc: Exception,
+        exception_handlers: dict[Any, Any] | None,
+    ) -> tuple[int, list[tuple[bytes, bytes]], Any] | None:
+        handler = _find_exception_handler(exception_handlers, exc)
+        if handler is not None:
+            result = handler(ctx.get_request(), exc)
+            if inspect.isawaitable(result):
+                result = await result
+            if not isinstance(result, Response):
+                raise TypeError(
+                    f"exception handler must return a Response, got {type(result).__name__}"
+                )
+            return result.raw()
+        if isinstance(exc, RequestValidationError):
+            body = to_json({"detail": exc.errors()}, fallback=_json_fallback)
+            return (422, _JSON_HEADERS, body)
+        if isinstance(exc, HTTPException):
             headers = _JSON_HEADERS
             if exc.headers:
                 hs: list[tuple[bytes, bytes]] = [(b"content-type", b"application/json")]
@@ -926,9 +1019,7 @@ class CompiledRoute:
                 headers = hs
             body = to_json({"detail": exc.detail}, fallback=_json_fallback)
             return (exc.status_code, headers, body)
-        finally:
-            if not deferred_cleanup:
-                await ctx.close()
+        return None
 
 
 class CompiledWsRoute:

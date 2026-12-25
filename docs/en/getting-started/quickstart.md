@@ -112,4 +112,5 @@ plain `def` handlers are offloaded to a thread pool.
 - [Forms, files & cookies](../guide/forms-files.md) — `Form`, `File`, `UploadFile`, `Cookie`
 - [Dependencies](../guide/dependencies.md) — `Depends`, caching and generator teardown
 - [Streaming & SSE](../guide/streaming.md) — `StreamingResponse` and Server-Sent Events
+- [Exceptions & background tasks](../guide/exceptions-background.md) — `exception_handler`, `BackgroundTasks`
 - [WebSockets](../guide/websockets.md) — `@app.websocket(path)`

@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi_rs import (
     APIRouter,
+    BackgroundTasks,
     BaseModel,
     Body,
     Cookie,
@@ -402,3 +403,71 @@ async def upload_optional(file: UploadFile | None = File(None)):
 @app.get("/cookie")
 async def cookie_route(session: Annotated[str | None, Cookie()] = None):
     return {"session": session}
+
+
+# --- Background tasks & custom exception handlers ------------------------
+
+
+bg_events: list[str] = []
+
+
+def bg_sync(tag: str):
+    bg_events.append(f"sync:{tag}")
+
+
+async def bg_async(tag: str):
+    await asyncio.sleep(0.01)
+    bg_events.append(f"async:{tag}")
+
+
+@app.get("/background")
+async def background_route(background_tasks: BackgroundTasks):
+    background_tasks.add_task(bg_sync, "a")
+    background_tasks.add_task(bg_async, "b")
+    return {"ok": True}
+
+
+@app.get("/background-stream")
+async def background_stream(background_tasks: BackgroundTasks):
+    background_tasks.add_task(bg_async, "stream")
+
+    async def gen():
+        bg_events.append("stream-start")
+        yield "one"
+        await asyncio.sleep(0.01)
+        yield "two"
+
+    return StreamingResponse(gen(), media_type="text/plain")
+
+
+class CustomError(Exception):
+    def __init__(self, code: str, message: str = "boom"):
+        self.code = code
+        super().__init__(message)
+
+
+@app.get("/custom-error")
+async def custom_error_route():
+    raise CustomError("E42")
+
+
+@app.exception_handler(CustomError)
+async def custom_error_handler(request: Request, exc: CustomError):
+    return JSONResponse(
+        {"error": exc.code, "message": str(exc), "path": request.path},
+        status_code=418,
+    )
+
+
+@app.exception_handler(418)
+def teapot_handler(request: Request, exc: HTTPException):
+    return JSONResponse(
+        {"teapot": exc.detail, "custom": True},
+        status_code=418,
+        headers={"x-custom-handler": "yes"},
+    )
+
+
+@app.get("/teapot")
+async def teapot_route():
+    raise HTTPException(status_code=418, detail="short and stout")

@@ -68,6 +68,7 @@ nav:
       - Request & response: guide/request-response.md
       - Streaming & SSE: guide/streaming.md
       - Middleware & lifespan: guide/middleware-lifespan.md
+      - Exceptions & background tasks: guide/exceptions-background.md
       - WebSockets: guide/websockets.md
       - Multi-worker mode: guide/workers.md
   - Performance:
@@ -128,6 +129,7 @@ plugins:
             "Request & response": درخواست و پاسخ
             "Streaming & SSE": استریم و SSE
             "Middleware & lifespan": میان‌افزار و چرخهٔ عمر
+            "Exceptions & background tasks": استثناها و تسک‌های پس‌زمینه
             WebSockets: وب‌سوکت‌ها
             "Multi-worker mode": حالت چندکارگری
             Performance: کارایی

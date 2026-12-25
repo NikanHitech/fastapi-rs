@@ -16,6 +16,13 @@
   `Cookie(...)`, and OpenAPI documents form/multipart request bodies (binary format) and
   cookie parameters. Tests cover URL-encoded forms, multipart uploads, multiple files,
   optional uploads, cookies and OpenAPI output.
+- Custom exception handlers: `@app.exception_handler(ExcClass)` and status-code handlers
+  for `HTTPException`, overriding `HTTPException` / `RequestValidationError` responses;
+  sync or async handlers that return a `Response` and pass through middleware.
+- `BackgroundTasks`: inject into handlers/dependencies and `add_task(func, *args,
+  **kwargs)`; sync tasks run in the thread pool, async tasks are awaited, tasks run in
+  order after the response (or after a streaming response finishes) and before `yield`
+  dependency teardown.
 
 ## [0.2.0] - 2026-12-25
 

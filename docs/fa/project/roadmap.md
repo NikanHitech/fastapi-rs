@@ -18,6 +18,8 @@
 - [x] `Request` با هدرها، پارامترهای query (`getlist`)، کوکی‌ها، client، URL،
       body/json و state
 - [x] `@app.middleware("http")`
+- [x] `@app.exception_handler(...)` سفارشی (کلاس‌های استثنا، `RequestValidationError`،
+      کدهای وضعیت HTTP) و `BackgroundTasks`
 - [x] `lifespan` برای startup/shutdown
 - [x] طرح‌وارهٔ خودکار OpenAPI 3.1 + Swagger UI + ReDoc
 - [x] هندلرها/وابستگی‌های sync در thread pool و asyncها روی event loop
@@ -34,7 +36,7 @@
 - [x] WebSocketها
 - [x] پاسخ‌های جریانی (streaming) / SSE
 - [x] آپلود فایل (`Form`، `File`)، `UploadFile`
-- [ ] `exception_handler` سفارشی، `BackgroundTasks`
+- [x] `exception_handler` سفارشی، `BackgroundTasks`
 - [ ] فایل‌های استاتیک، TLS (rustls)
 - [ ] بهینه‌سازی‌های بیشتر مسیر داغ و مجموعهٔ تست بار کامل (wrk/oha)
 
@@ -47,6 +49,9 @@
 - `Form`، `File`، `UploadFile`، `Cookie`: تجزیهٔ urlencoded و multipart، اعتبارسنجی
   Pydantic برای فیلدهای فرم، آپلود درون‌حافظه‌ای با حالت‌های تک/چند/اختیاری/بایت خام و
   مستندسازی خودکار فرم، multipart و کوکی در OpenAPI
+- هندلرهای سفارشی استثنا (`@app.exception_handler` برای کلاس‌های استثنا، کدهای وضعیت
+  HTTP و `RequestValidationError`) و `BackgroundTasks` (تسک‌های sync/async بعد از پاسخ
+  یا استریم و پیش از پاک‌سازی وابستگی‌ها)
 
 ### v0.2.0 — انتشار روی PyPI
 

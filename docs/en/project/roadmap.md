@@ -18,6 +18,8 @@
 - [x] `Request` with headers, query params (`getlist`), cookies, client, URL, body/json,
       state
 - [x] `@app.middleware("http")`
+- [x] Custom `@app.exception_handler(...)` (exception classes, `RequestValidationError`,
+      HTTP status codes) and `BackgroundTasks`
 - [x] `lifespan` startup/shutdown
 - [x] Automatic OpenAPI 3.1 schema + Swagger UI + ReDoc
 - [x] Sync endpoints/dependencies executed in a thread pool; async ones on the event loop
@@ -33,7 +35,7 @@
 - [x] WebSockets
 - [x] Streaming responses / SSE
 - [x] File uploads (`Form`, `File`), `UploadFile`
-- [ ] Custom `exception_handler`, `BackgroundTasks`
+- [x] Custom `exception_handler`, `BackgroundTasks`
 - [ ] Static files, TLS (rustls)
 - [ ] Further hot-path optimizations and a proper load-test suite (wrk/oha)
 
@@ -46,6 +48,9 @@
 - `Form`, `File`, `UploadFile`, `Cookie`: urlencoded and multipart parsing, Pydantic
   validation of form fields, in-memory uploads with single/multiple/optional/bytes
   variants, and OpenAPI form/multipart/cookie documentation
+- Custom exception handlers (`@app.exception_handler` for exception classes, HTTP status
+  codes and `RequestValidationError`) and `BackgroundTasks` (sync/async tasks run after
+  the response or stream, before dependency teardown)
 
 ### v0.2.0 — PyPI release
 

@@ -63,6 +63,7 @@ class FastAPI:
         self.debug = debug
         self.router = APIRouter()
         self.user_middleware: list[Callable[..., Any]] = []
+        self._exception_handlers: dict[Any, Any] = {}
         self.state = SimpleNamespace()
         self._plans: list[CompiledRoute] = []
         self._routes_for_rust: list[tuple[str, str, int]] = []
@@ -124,6 +125,20 @@ class FastAPI:
         def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             self.user_middleware.insert(0, func)
             return func
+        return decorator
+
+    # -- exception handlers -------------------------------------------------
+    def add_exception_handler(self, exc_class: Any, handler: Callable[..., Any]) -> None:
+        """Register a handler for an exception class (or HTTP status code)."""
+        self._exception_handlers[exc_class] = handler
+
+    def exception_handler(self, exc_class: Any):
+        """Decorator form of :meth:`add_exception_handler`."""
+
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+            self.add_exception_handler(exc_class, func)
+            return func
+
         return decorator
 
     # -- compilation --------------------------------------------------------
@@ -226,11 +241,13 @@ class FastAPI:
         plan = self._plans[native.route_id]
         mws = self.user_middleware
         if not mws:
-            return await plan.invoke(native, self._executor)
+            return await plan.invoke(native, self._executor, self._exception_handlers)
         request = Request(native)
 
         async def core_app(req: Request) -> Response:
-            return response_from_raw(await plan.invoke(native, self._executor))
+            return response_from_raw(
+                await plan.invoke(native, self._executor, self._exception_handlers)
+            )
 
         app = core_app
         for mw in reversed(mws):
