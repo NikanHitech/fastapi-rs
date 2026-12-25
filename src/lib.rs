@@ -420,12 +420,6 @@ async fn run_ws_connection(state: Arc<AppState>, native: NativeRequest, socket: 
         tokio::select! {
             _ = &mut done_rx => {
                 py_done = true;
-                if stream_open {
-                    let _ = sink
-                        .send(Message::Close(Some(CloseFrame { code: 1000, reason: "".into() })))
-                        .await;
-                    let _ = sink.close().await;
-                }
                 break;
             }
             cmd = out_rx.recv() => {
@@ -503,11 +497,41 @@ async fn run_ws_connection(state: Arc<AppState>, native: NativeRequest, socket: 
         }
     }
 
-    // Let the Python handler react to the close and run dependency cleanup.
-    if !py_done {
-        let _ = tokio::time::timeout(Duration::from_secs(5), &mut done_rx).await;
+    if py_done {
+        // The Python handler returned. Flush every queued command (the final
+        // messages and possibly a custom close code) before closing the socket.
+        while let Ok(cmd) = out_rx.try_recv() {
+            match cmd {
+                WsCommand::Text(t) => {
+                    let _ = sink.send(Message::Text(t.into())).await;
+                }
+                WsCommand::Binary(b) => {
+                    let _ = sink.send(Message::Binary(b.into())).await;
+                }
+                WsCommand::Ping(d) => {
+                    let _ = sink.send(Message::Ping(d.into())).await;
+                }
+                WsCommand::Close(code, reason) => {
+                    let reason = truncate_ws_reason(&reason);
+                    let _ = sink
+                        .send(Message::Close(Some(CloseFrame { code, reason: reason.into() })))
+                        .await;
+                    let _ = sink.close().await;
+                    return;
+                }
+            }
+        }
+        if stream_open {
+            let _ = sink
+                .send(Message::Close(Some(CloseFrame { code: 1000, reason: "".into() })))
+                .await;
+            let _ = sink.close().await;
+        }
+        return;
     }
-    let _ = stream_open;
+
+    // Let the Python handler react to the close and run dependency cleanup.
+    let _ = tokio::time::timeout(Duration::from_secs(5), &mut done_rx).await;
 }
 
 async fn handle_ws(
